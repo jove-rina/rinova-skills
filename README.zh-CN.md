@@ -10,41 +10,74 @@
 | --- | --- |
 | [collab](skills/collab/) | 为项目安装「角色 × 文档 × 里程碑」通用协作协议：访谈确定角色（产品 / 设计 / 开发 / 测试）、文档范围、测试、日志和语言，再由自带脚本生成裁剪过的 `AGENTS.md` 和协议细则，任何 AI 都能照着执行。适合一个人让 AI 按角色推进（预设 `solo`、`dev-test`），也适合小团队（预设 `team`）。内置中英文两套模板。 |
 
-## 安装
+## 用 AI 快速开始
 
-把 skill 目录复制（或软链接）到你的 AI 工具会读取的 skills 目录，例如：
+在你要配置的项目根目录打开能读写文件、执行命令的 AI 编程助手。选择下面一段直接发送。生成协议需要 Python 3.8+，在线安装和升级还需要 Git 和 GitHub 访问权限。
 
-```bash
-# 所有项目可用
-cp -R skills/collab ~/.agents/skills/
+### 首次使用：安装 Collab 并创建项目协作协议
 
-# 只在某个项目可用
-cp -R skills/collab <你的项目>/.agents/skills/
+适合还没有安装 Skill 的用户。默认只安装到当前项目。想让所有项目共用，可以把提示词里的「仅为当前项目安装」改成「安装到此工具的全局 Skill 目录」。
+
+```text
+请仅为当前项目安装 Collab，并创建协作协议。
+从 https://github.com/jove-rina/rinova-skills 获取最新的 collab/vX.Y.Z 正式标签，
+只安装其中的 skills/collab 到当前 AI 工具能识别的项目级 Skill 目录，并读取 SKILL.md。
+如果已有 Collab，先检查版本和本地修改，不要直接覆盖。
+请检查项目结构、现有规则和测试命令，推荐适合的预设，用简体中文沟通和生成文档。
+一次列出需要我确认的关键选择，包括角色、测试、提交方式和已有 AGENTS.md 的处理方式。
+确认后用 Collab 生成 AGENTS.md 和协议细则，运行 check，告诉我生成了哪些文件及检查结果。
+不要提交或推送。
 ```
 
-不同工具读取 skill 的目录不一样；如果你的工具不读 `.agents/skills/`，请查阅它的文档。
+### 已安装：为新项目创建协议
 
-## 使用
+预设可选 `solo`（单人开发）、`dev-test`（开发与测试分工）或 `team`（产品、设计、开发和测试）。下面以开发与测试分工为例。
 
-在项目里对 AI 说「给这个项目装协作协议」或 "set up the collaboration protocol for this project"。skill 会先探测仓库、访谈你，然后用 `scripts/collab.py`（Python 3.8+，只用标准库）生成文件。之后 AI 直接按 `AGENTS.md` 工作；只有改配置、升级或体检时才需要再用这个 skill。没装 skill 的队友，可以用 `vendor` 配置项放进项目里的副本。
+```text
+请用已安装的 Collab 为当前项目创建协作协议，采用 dev-test 预设，文档使用简体中文。
+请从仓库识别测试命令，缺失时询问我。开发完成后自动交给测试，Git 由我手动提交。
+如已有 AGENTS.md，先说明如何保留原有规则。确认配置后生成协议并运行 check。
+```
 
-## 升级
+生成后，AI 日常工作直接遵循 `AGENTS.md`。协议细则默认在 `docs/agents/`。如需让队友也能维护协议，可以在安装时配置 `vendor` 内置副本。
 
-在消费项目里说「升级 collab」，AI 会先预览当前 Skill 和项目协议的变化。说「查询 collab 最新版本」只查官方的 `collab/vX.Y.Z` 正式标签。「检查 collab」只做本地体检。
+### 已有项目：升级 Collab 和项目协议
 
-在项目根目录运行以下命令可手动预览。将路径改成实际安装位置。确认后使用预览中的标签。
+```text
+请升级当前项目使用的 Collab 和项目协作协议。
+先确认实际使用的 Skill 路径、安装方式和项目协议版本。
+从 https://github.com/jove-rina/rinova-skills 查询最新的 collab/vX.Y.Z 正式标签。
+先预览并列出版本变化、受影响的文件、新配置默认值及本地修改，等我确认后再应用同一标签。
+保留现有配置和项目补充；遇到手改冲突、缺少副本清单或需要重新翻译时，先说明再处理。
+完成后运行 check，分别报告 Skill 和项目协议的版本及未解决的问题。不要提交或推送。
+```
+
+只想了解当前状态时，发送「检查当前项目的 Collab 协议，不修改文件」可离线体检。发送「查询 Collab 最新正式版本，不安装」只查询远程标签。
+
+## 手动安装与升级
+
+从已下载的正式版本仓库根目录运行。以下示例将 Collab 首次安装到全局目录，项目级安装可将目标换成项目内的 `.agents/skills/`。请按工具实际读取的路径调整。
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+cp -R skills/collab "$HOME/.agents/skills/"
+```
+
+升级时，在已配置协议的项目根目录运行。先预览版本和文件变化。
 
 ```bash
 SKILL="$HOME/.agents/skills/collab"
 python3 "$SKILL/scripts/update.py" --project .
-python3 "$SKILL/scripts/update.py" --project . --tag collab/v3.0.0 --apply
 ```
 
-- 全局或项目副本使用对应的安装路径。旧版没有更新器时，从可信新版目录运行，指定 `--source . --target "$SKILL"` 和项目绝对路径。
-- 软链接默认保留。经同意用 `--relink` 将指定链接指向独立副本，共享源码仓库保持原样。项目内置副本随外部新版生成时刷新。
-- 正式发布使用独立的 `<skill-name>/vX.Y.Z` Git 标签。尚未发布或离线时，使用 `--source /可信路径/skills/collab` 代替远程查询和标签。只有更新指定项目时才会同步它的协议。
+将下方的 `collab/vX.Y.Z` 换成刚才确认的完整标签，再执行升级。
 
-详见[升级指南](skills/collab/references/upgrade.zh-CN.md)，包括手改保护、翻译和旧项目处理。
+```bash
+TAG="collab/vX.Y.Z"
+python3 "$SKILL/scripts/update.py" --project . --tag "$TAG" --apply
+```
+
+旧版本没有更新器时，从可信新版的 Skill 目录运行，指定 `--source . --target "$SKILL"` 和项目绝对路径。软链接、内置副本、离线升级和翻译项目见[升级指南](skills/collab/references/upgrade.zh-CN.md)。
 
 ## 维护和发布
 

@@ -10,41 +10,75 @@ A collection of Agent Skills. Each skill lives in its own directory under `skill
 | --- | --- |
 | [collab](skills/collab/) | Installs a generic "roles × docs × milestones" collaboration protocol into a project: interviews you for the roles (PM / Designer / Developer / Tester), doc scope, testing, logging, and language, then a bundled script renders a trimmed `AGENTS.md` and protocol docs that any AI can follow. For one developer having an AI work through the roles (presets `solo`, `dev-test`) or a small team (preset `team`). Chinese and English templates built in. |
 
-## Installation
+## Quick start with an AI coding assistant
 
-Copy (or symlink) a skill directory into a skills directory your AI tool reads, for example:
+Open the project you want to configure in an AI coding assistant that can edit files and run commands. Copy the prompt that matches your starting point. Generation requires Python 3.8+. Online installation and upgrades also require Git and access to GitHub.
 
-```bash
-# Available in every project
-cp -R skills/collab ~/.agents/skills/
+### First use: install Collab and create the project protocol
 
-# Available in a single project
-cp -R skills/collab <your-project>/.agents/skills/
+Use this if the skill is not installed yet. For a shared installation, replace “for this project only” with “in this tool’s global skills directory”.
+
+```text
+Install Collab for this project only and set up its collaboration protocol.
+Get the latest stable collab/vX.Y.Z tag from https://github.com/jove-rina/rinova-skills.
+Install only skills/collab into the project skills directory recognized by this AI tool and read SKILL.md.
+If Collab already exists, check its version and local edits before replacing anything.
+Inspect the project structure, existing rules and test commands. Recommend a preset and use English for chat and docs.
+Ask me to confirm key choices together, including roles, testing, commit mode and how to handle any existing AGENTS.md.
+Once confirmed, use Collab to generate AGENTS.md and the protocol docs, run check and report the files and results.
+Do not commit or push.
 ```
 
-Tools differ in where they look for skills; check your tool's documentation if it does not use `.agents/skills/`.
+### Already installed: set up a new project
 
-## Usage
+Choose `solo` for a single developer, `dev-test` for separate development and testing roles, or `team` for product, design, development and testing. This example uses separate development and testing roles.
 
-Ask the AI in your project, for example "set up the collaboration protocol for this project" or "给这个项目装协作协议". The skill probes the repository, interviews you, and generates the files with `scripts/collab.py` (Python 3.8+, standard library only). After that, the AI follows `AGENTS.md` directly; you only come back to the skill to change the config, upgrade, or audit. Teammates without the skill can use the copy that the `vendor` option keeps inside the project.
+```text
+Use the installed Collab skill to set up this project with the dev-test preset and English documentation.
+Identify test commands from the repository and ask me about missing ones.
+Hand off automatically from development to testing. Leave Git commits to me.
+If AGENTS.md exists, explain how to preserve its rules. Confirm the config, then generate the protocol and run check.
+```
 
-## Upgrading
+After setup, the AI follows `AGENTS.md` directly. Detailed rules live in `docs/agents/` by default. Configure a `vendor` copy during setup if teammates also need to maintain the protocol.
 
-Ask “Upgrade collab” in the consuming project to preview changes to the active skill and project protocol. “Check the latest collab version” only queries stable official `collab/vX.Y.Z` tags. “Check collab” audits the project offline.
+### Existing project: upgrade Collab and the project protocol
 
-To preview manually, run from the project root with the actual installation path. Use the tag from the preview after review.
+```text
+Upgrade the Collab skill used by this project and its collaboration protocol.
+Identify the active skill path, installation method and installed protocol version.
+Find the latest stable collab/vX.Y.Z tag at https://github.com/jove-rina/rinova-skills.
+Preview version changes, affected files, new defaults and local edits. Wait for my approval before applying that exact tag.
+Preserve existing settings and project notes. Flag manual edits, missing inventories or required retranslation before proceeding.
+Run check afterward. Report the skill and protocol versions separately, along with any unresolved issues. Do not commit or push.
+```
+
+For an offline audit, ask “Check this project's Collab protocol without changing files.” To query remote tags only, ask “Check the latest stable Collab version without installing it.”
+
+## Manual installation and upgrades
+
+Run the following from the root of a downloaded stable release for a first-time global installation. For project scope, use the project's `.agents/skills/` directory. Adjust the path to match your tool.
+
+```bash
+mkdir -p "$HOME/.agents/skills"
+cp -R skills/collab "$HOME/.agents/skills/"
+```
+
+To upgrade, start in the root of a project with an existing protocol. Preview the version and file changes first.
 
 ```bash
 SKILL="$HOME/.agents/skills/collab"
 python3 "$SKILL/scripts/update.py" --project .
-python3 "$SKILL/scripts/update.py" --project . --tag collab/v3.0.0 --apply
 ```
 
-- Select the installed global or project copy. If it lacks the updater, run from a trusted new release with `--source . --target "$SKILL"` and an absolute project path.
-- Keep symlinks by default. With consent use `--relink` to point only the selected link at an isolated copy and preserve the shared checkout. External generation refreshes vendored copies.
-- Publish stable releases with independent `<skill-name>/vX.Y.Z` Git tags. Offline or before publication use `--source /trusted/path/skills/collab` instead of remote discovery and tags. Only explicitly targeted projects receive protocol updates.
+Replace `collab/vX.Y.Z` below with the exact tag you approved, then run the upgrade.
 
-See the [upgrade guide](skills/collab/references/upgrade.md) for local edits, translations and older projects.
+```bash
+TAG="collab/vX.Y.Z"
+python3 "$SKILL/scripts/update.py" --project . --tag "$TAG" --apply
+```
+
+If the old copy lacks an updater, run from a trusted new skill directory with `--source . --target "$SKILL"` and an absolute project path. See the [upgrade guide](skills/collab/references/upgrade.md) for symlinks, vendored copies, offline upgrades and translated projects.
 
 ## Maintenance and releases
 
