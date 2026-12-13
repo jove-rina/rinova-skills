@@ -122,6 +122,8 @@ Used only with the zh-CN templates when `lang.filename` is English: replace gene
 | 里程碑README模板.md | milestone-readme.md |
 | 测试报告模板.md | test-report.md |
 
+Replace longer names first: `README模板.md` is part of `里程碑README模板.md`, so the latter must be replaced first.
+
 The entry document is always `README.md` and folder names are always English. Project document names in the en templates are the right-hand column.
 
 ## 6. Language

@@ -23,13 +23,18 @@ This repository is a collection of Agent Skills. Reply to the user in the langua
 
 ## Verification
 
-After changing project-role templates, generate output in a temporary directory outside this repository and check it against "Self-check" in `references/generate.md`, with at least:
+After changing anything under `skills/project-role/templates/` or `references/`, run:
 
-1. Default config, zh-CN: all four roles, project scope, milestones on, unit tests, merged logs.
-2. Lean config, en: Developer + Tester, module scope, milestones off, unit + E2E, per-step logs.
-3. Edge config: Developer only, no testing, no commits, commands set to "none".
+```bash
+python3 skills/project-role/scripts/verify.py            # must end with "all checks passed"
+python3 skills/project-role/scripts/verify.py --keep /tmp/project-role-out   # also keep the output to read it
+```
 
-Also compare the marker sequence of every zh-CN / en template pair. Do not commit generated output.
+It checks that the zh-CN / en template pairs match (files, `@if` / `@else` / `@end` sequence, placeholders), that every condition and placeholder is documented in both `generate` references with the same protocol version, and it renders six fixture configs (both languages; full, lean, single-role, docs-only, and unconfigured-command cases) against the self-check in `references/generate.md`.
+
+- The script is a reference renderer for checking only; the installer is the AI following `references/generate.md`. When generation rules change, update the script in the same commit.
+- Add a fixture to `FIXTURES` when a new option or combination needs coverage.
+- Passing the script is necessary but not sufficient: also read the rendered output for wording, since the script cannot judge prose. Never commit generated output.
 
 ## Git
 

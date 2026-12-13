@@ -15,6 +15,7 @@
 | `references/options.zh-CN.md` | 全部配置项、默认值、访谈方式、不可配置的协议核心 |
 | `references/generate.zh-CN.md` | 模板选择、产物清单、条件块与占位符、文件名映射、生成步骤、自检 |
 | `templates/zh-CN/`、`templates/en/` | 两套模板：`AGENTS.template.md` 和协议细则模板 `agents-docs/` |
+| `scripts/verify.py` | 只给维护者用，安装时不用：检查两套模板是否一致，并用示例配置试生成 |
 
 每份参考文档都有内容相同的英文版（去掉 `.zh-CN` 后缀）。
 

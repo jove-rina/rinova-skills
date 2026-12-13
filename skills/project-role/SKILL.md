@@ -20,6 +20,7 @@ This skill is an **installer**: it interviews the user for the project's collabo
 | `references/options.md` | Every option, defaults, how to interview, the non-configurable protocol core |
 | `references/generate.md` | Template selection, outputs, conditional blocks and placeholders, file name mapping, steps, self-check |
 | `templates/zh-CN/`, `templates/en/` | The two template sets: `AGENTS.template.md` plus `agents-docs/` for the protocol docs |
+| `scripts/verify.py` | For maintainers only, not used during installation: checks that the two template sets match and renders sample configs |
 
 Each reference has a Chinese counterpart named `*.zh-CN.md` with identical content.
 

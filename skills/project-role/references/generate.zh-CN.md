@@ -122,6 +122,8 @@
 | 里程碑README模板.md | milestone-readme.md |
 | 测试报告模板.md | test-report.md |
 
+替换时先替换较长的名字：`README模板.md` 是 `里程碑README模板.md` 的一部分，要先替换后者。
+
 入口文档始终叫 `README.md`，文件夹名始终用英文。en 模板里的项目文档名就是右列。
 
 ## 六、语言
