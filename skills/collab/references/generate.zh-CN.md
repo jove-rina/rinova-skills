@@ -6,7 +6,7 @@
 
 `scripts/collab.py` 实现了这些规则；只要有 Python 3.8+ 就用它。本文件是它的规格说明，也是没有 Python 时手工生成的步骤。
 
-协议版本：**3.0.0**
+协议版本：**3.0.1**
 
 ## 一、选用哪套模板
 
@@ -91,7 +91,7 @@
 | `{{version}}` | 协议版本 | 同左 |
 | `{{sha}}` | 生成块的内容哈希（见第七节） | 同左 |
 | `{{config_sha}}` | 规范化配置的摘要（见第七节） | 同左 |
-| `{{source}}` | collab 的获取地址：`https://github.com/rina-coding/rinova-skills`；设置了 `vendor` 时为 `<vendor>collab/ · ` 加上这个地址 | 同左 |
+| `{{source}}` | collab 的获取地址：`https://github.com/jove-rina/rinova-skills`；设置了 `vendor` 时为 `<vendor>collab/ · ` 加上这个地址 | 同左 |
 | `{{lang.doc}}` | 简体中文 | `en` 时为 `English`；其他语言照配置写 |
 | `{{y:KEY}}` | KEY 的值按 YAML 写法输出（见第七节）；只用于配置块 | 同左 |
 | `{{roles.list}}` | 选中的角色按链路顺序用「、」连接，角色名：产品、设计、开发、测试 | 用 `, ` 连接，角色名：PM、Designer、Developer、Tester |

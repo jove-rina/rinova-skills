@@ -23,8 +23,8 @@ import sys
 sys.dont_write_bytecode = True
 import skill_update as shared  # noqa: E402
 
-VERSION = '3.0.0'
-SOURCE = 'https://github.com/rina-coding/rinova-skills'
+VERSION = '3.0.1'
+SOURCE = 'https://github.com/jove-rina/rinova-skills'
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TPL = ROOT / 'templates'
 

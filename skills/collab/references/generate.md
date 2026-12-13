@@ -6,7 +6,7 @@ This document explains how the "Collaboration config" becomes the target project
 
 `scripts/collab.py` implements these rules; use it whenever Python 3.8+ is available. This document is its specification, and the procedure to follow by hand when Python is not available.
 
-Protocol version: **3.0.0**
+Protocol version: **3.0.1**
 
 ## 1. Which template set
 
@@ -91,7 +91,7 @@ Conditional blocks and placeholders inside code fences (` ``` `) are processed t
 | `{{version}}` | protocol version | same |
 | `{{sha}}` | content hash of the generated block (section 7) | same |
 | `{{config_sha}}` | digest of normalized settings (section 7) | same |
-| `{{source}}` | where to get collab: `https://github.com/rina-coding/rinova-skills`; with `vendor`, `<vendor>collab/ · ` followed by that URL | same |
+| `{{source}}` | where to get collab: `https://github.com/jove-rina/rinova-skills`; with `vendor`, `<vendor>collab/ · ` followed by that URL | same |
 | `{{lang.doc}}` | 简体中文 | `English` for `en`; the language name as configured otherwise |
 | `{{y:KEY}}` | the value of KEY written as YAML (section 7); only in the config block | same |
 | `{{roles.list}}` | selected roles in chain order joined by 「、」; role names 产品、设计、开发、测试 | joined by `, `; role names PM, Designer, Developer, Tester |
