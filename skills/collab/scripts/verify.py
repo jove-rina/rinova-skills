@@ -8,7 +8,7 @@
 3. Fixture configs are rendered with collab.py into temporary projects and checked:
    self-check, a single language, no traces of unselected roles, config round trip.
 4. Scenarios run the collab.py commands end to end: idempotent regeneration, hand-edit
-   conflicts, pruning, shims, vendoring, an existing AGENTS.md, a project-role upgrade,
+   conflicts, pruning, shims, vendoring, an existing AGENTS.md, a Collab 2.x upgrade,
    and the downgrade guard.
 
 Usage: python3 scripts/verify.py [--keep DIR]
@@ -210,7 +210,7 @@ def check_fixture(name, fx, out):
             for pat in (f'| {n} |', f'← {n}', f'logs/{r}/'):
                 if pat in t:
                     fail(f'{name}: unselected role trace "{pat}" in {rel}')
-        for pat in ('project-role', '- 提交：', '- Commits:', '「提交」一栏', 'under "Commits"', 'separately with type'):
+        for pat in ('- 提交：', '- Commits:', '「提交」一栏', 'under "Commits"', 'separately with type'):
             if pat in t:
                 fail(f'{name}: stale wording "{pat}" in {rel}')
     # Check intended behavior independently of the renderer's condition table.
@@ -475,22 +475,6 @@ def scenarios(base):
     code, log = run('generate', '--project', p, '--config', cfg_file, '--existing', 'merge')
     t = (p / 'AGENTS.md').read_text(encoding='utf-8')
     expect('merge lost the old content', code == 0 and t.index('## 项目补充') < t.index('- keep me'), log)
-
-    p = fresh('s-legacy')
-    (p / 'docs/agents').mkdir(parents=True)
-    (p / 'AGENTS.md').write_text(
-        '<!-- project-role:generated 1.1.0 BEGIN：x -->\n# AGENTS.md\n[x](docs/agents/角色与分工.md)\n'
-        '<!-- project-role:generated END -->\n\n<!-- project-role:config BEGIN lang=zh-CN：x -->\n'
-        '## 协作配置\n\n- 协议版本：1.1.0\n<!-- project-role:config END -->\n\n## 项目补充\n\n- legacy note\n',
-        encoding='utf-8')
-    (p / 'docs/agents/角色与分工.md').write_text('<!-- 由 project-role 1.1.0 生成。x -->\n# old\n', encoding='utf-8')
-    (p / 'docs/agents/注释.md').write_text('<!-- 由 project-role 1.1.0 生成。x -->\n# old\n', encoding='utf-8')
-    code, log = run('generate', '--project', p)
-    expect('legacy config without --config was not refused', code == 1 and 'project-role' in log, log)
-    code, log = run('generate', '--project', p, '--config', cfg_file, '--prune')
-    t = (p / 'AGENTS.md').read_text(encoding='utf-8')
-    expect('legacy upgrade failed', code == 0 and 'project-role' not in t and '- legacy note' in t
-           and not (p / 'docs/agents/注释.md').exists(), log)
 
     p = fresh('s-downgrade')
     run('generate', '--project', p, '--config', cfg_file)

@@ -1,6 +1,6 @@
 ---
 name: collab
-description: Installs, upgrades, reconfigures, or audits the collab protocol, a root AGENTS.md plus protocol docs (default docs/agents/) that tell AI agents the project's roles (PM / Designer / Developer / Tester), where docs live, milestones, testing, logging, and commits; Chinese or English templates or any language the user names. Use when the user wants to set up collaboration rules, generate or initialize AGENTS.md, change the collab config (roles, doc scope, testing, milestones, logs, language), regenerate, upgrade (including from project-role), check the latest collab release, or check an AGENTS.md. 为项目安装、升级、修改或体检 collab 协作协议（AGENTS.md + 协议细则）；用户要装协作规范、生成或初始化 AGENTS.md、改协作配置（角色、文档范围、测试、里程碑、日志、语言）、重新生成、升级（含从 project-role 升级）、查询 collab 最新版本或检查 AGENTS.md 时使用。Not needed for day-to-day work under an existing AGENTS.md.
+description: Installs, upgrades, reconfigures, or audits the collab protocol, a root AGENTS.md plus protocol docs (default docs/agents/) that tell AI agents the project's roles (PM / Designer / Developer / Tester), where docs live, milestones, testing, logging, and commits; Chinese or English templates or any language the user names. Use when the user wants to set up collaboration rules, generate or initialize AGENTS.md, change the collab config (roles, doc scope, testing, milestones, logs, language), regenerate, upgrade, check the latest collab release, or check an AGENTS.md. 为项目安装、升级、修改或体检 collab 协作协议（AGENTS.md + 协议细则）；用户要装协作规范、生成或初始化 AGENTS.md、改协作配置（角色、文档范围、测试、里程碑、日志、语言）、重新生成、升级、查询 collab 最新版本或检查 AGENTS.md 时使用。Not needed for day-to-day work under an existing AGENTS.md.
 ---
 
 # collab
@@ -18,7 +18,7 @@ This skill is an **installer**: it interviews the user for the project's collabo
 
 | File | Purpose |
 | --- | --- |
-| `references/options.md` | Presets, every option, how to interview, the non-configurable protocol core, upgrading from project-role |
+| `references/options.md` | Presets, every option, how to interview and the non-configurable protocol core |
 | `references/generate.md` | The generation rules collab.py implements: templates, outputs, conditions, placeholders, markers and hashes, steps, self-check; also the manual procedure |
 | `templates/zh-CN/`, `templates/en/` | The two template sets: `AGENTS.template.md` plus `agents-docs/` for the protocol docs |
 | `scripts/collab.py` | The renderer used during installation (Python 3.8+, standard library only) |
@@ -54,8 +54,7 @@ Read `AGENTS.md` at the target project root:
 | Current state | Action |
 | --- | --- |
 | No AGENTS.md | **Install** |
-| AGENTS.md without collab or project-role markers | **Install**, asking first how to handle the existing content |
-| `project-role:generated` marker (project-role 1.x) | **Upgrade from project-role** |
+| AGENTS.md without collab markers | **Install**, asking first how to handle the existing content |
 | `collab:generated` version newer than this skill | Stop and tell the user to update the skill; never downgrade a project |
 | `collab:generated` version older than this skill | **Upgrade**; a requested config change can go into the same run |
 | The user wants to change roles, scope, testing, language, etc. | **Reconfigure** |
@@ -88,7 +87,6 @@ Read `AGENTS.md` at the target project root:
 ## Upgrade
 
 - **From an older collab**. Run `generate --dry-run` and explain changes and filled defaults per “Upgrading to 3.0” in `references/options.md`. Keep existing choices. Resolve conflicts before running `generate`.
-- **From project-role 1.x**: convert the old config block to the YAML config per "Upgrading from project-role" in `references/options.md` (start from `draft` to get every key), show it to the user with the options new in 2.0, then run `generate --config <file>`. The old protocol docs are overwritten; files no longer produced are listed as obsolete and removed with `--prune` after consent. Tell the user about the 2.0 and 3.0 behavior changes listed there.
 
 ## Audit
 

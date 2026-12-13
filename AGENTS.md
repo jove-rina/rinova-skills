@@ -38,7 +38,7 @@ python3 skills/collab/scripts/verify.py            # must end with "all checks p
 python3 skills/collab/scripts/verify.py --keep /tmp/collab-out   # also keep the output to read it
 ```
 
-It checks that the zh-CN / en template pairs match (files, `@if` / `@else` / `@end` sequence, placeholders, config keys); that every condition, placeholder, option, and file name mapping is documented in the references with the same protocol version as `collab.py`; renders the fixture configs through `collab.py` (both languages; full, lean, dev + test with relay, single-role, docs-only, and unconfigured-command cases); and runs end-to-end scenarios (idempotent regeneration, hand-edit conflicts, pruning, shims, vendoring, an existing AGENTS.md, a project-role upgrade, the downgrade guard, another document language, invalid configs, drafts).
+It checks that the zh-CN / en template pairs match (files, `@if` / `@else` / `@end` sequence, placeholders, config keys); that every condition, placeholder, option, and file name mapping is documented in the references with the same protocol version as `collab.py`; renders the fixture configs through `collab.py` (both languages; full, lean, dev + test with relay, single-role, docs-only, and unconfigured-command cases); and runs end-to-end scenarios (idempotent regeneration, hand-edit conflicts, pruning, shims, vendoring, an existing AGENTS.md, a Collab 2.x upgrade, the downgrade guard, another document language, invalid configs, drafts).
 
 - Add a fixture to `FIXTURES` or a scenario when a new option or behavior needs coverage.
 - Passing the script is necessary but not sufficient: also read the rendered output for wording, since the script cannot judge prose. Never commit generated output.

@@ -43,7 +43,7 @@ def update(a, source):
             raise c.CollabError('no AGENTS.md: omit --project to update only the skill, then install')
         ag = c.Agents(c.read(agents))
         if ag.kind != 'collab' or not ag.yaml():
-            raise c.CollabError('use the installation or project-role migration guide first')
+            raise c.CollabError('install collab in this project first')
         print(f'project: {project} ({ag.version} -> {new})')
         raw = c.parse_yaml(ag.yaml())
         if raw.get('vendor') and not isinstance(raw['vendor'], str):

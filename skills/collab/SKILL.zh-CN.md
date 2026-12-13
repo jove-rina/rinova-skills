@@ -13,7 +13,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `references/options.zh-CN.md` | 预设、全部配置项、访谈方式、不可配置的协议核心、从 project-role 升级 |
+| `references/options.zh-CN.md` | 预设、全部配置项、访谈方式、不可配置的协议核心 |
 | `references/generate.zh-CN.md` | collab.py 实现的生成规则：模板、产物、条件、占位符、标记与哈希、步骤、自检；也是手工生成的步骤 |
 | `templates/zh-CN/`、`templates/en/` | 两套模板：`AGENTS.template.md` 和协议细则模板 `agents-docs/` |
 | `scripts/collab.py` | 安装时使用的生成脚本（Python 3.8+，只用标准库） |
@@ -49,8 +49,7 @@
 | 现状 | 要做的事 |
 | --- | --- |
 | 没有 AGENTS.md | **安装** |
-| 有 AGENTS.md，但没有 collab 或 project-role 标记 | **安装**，先问用户怎么处理原有内容 |
-| 有 `project-role:generated` 标记（project-role 1.x） | **从 project-role 升级** |
+| 有 AGENTS.md，但没有 collab 标记 | **安装**，先问用户怎么处理原有内容 |
 | `collab:generated` 的版本比本 skill 新 | 停下，请用户更新 skill；不给项目降级 |
 | `collab:generated` 的版本比本 skill 旧 | **升级**；用户同时要改配置的，可以在同一次生成里完成 |
 | 用户要改角色、范围、测试、语言等 | **改配置** |
@@ -83,7 +82,6 @@
 ## 升级
 
 - **从旧版 collab 升级**：先执行 `generate --dry-run`，按 `references/options.zh-CN.md`「升级到 3.0」说明规则变化和补齐的默认值，保留已有选择。核对冲突后执行 `generate`。
-- **从 project-role 1.x 升级**：按 `references/options.zh-CN.md`「从 project-role 升级」把旧配置块转换成 YAML 配置（先用 `draft` 拿到全部配置项），连同 2.0 新增的配置项一起给用户确认，然后执行 `generate --config <文件>`。旧的细则文件会被覆盖；不再产出的文件标为 obsolete，经同意后用 `--prune` 删除。向用户说明那里列出的 2.0 和 3.0 行为变化。
 
 ## 体检
 

@@ -6,7 +6,7 @@
 
 - “Check collab” runs local `collab.py check --project <project>` and reports only. Contact the remote only for explicit release queries or skill upgrades. Daily work, local audits and regeneration stay offline.
 - “Upgrade collab” updates the active skill and the named project's protocol. Omit `--project` for the skill alone. To sync only project rules from an updated local skill, run `collab.py generate --project <project> --dry-run`, review, rerun without `--dry-run`, then run `check`. Compare content even at the same version.
-- Identify the loaded skill, project and installation method. List competing project and global copies and ask when the active one is unclear. A global update affects the installer other projects use in future. Regenerate only the named project. Without a protocol, update the skill separately and follow Install. For project-role 1.x use the migration procedure in the entry point.
+- Identify the loaded skill, project and installation method. List competing project and global copies and ask when the active one is unclear. A global update affects the installer other projects use in future. Regenerate only the named project. Without a protocol, update the skill separately and follow Install.
 
 ## Query, preview and apply
 

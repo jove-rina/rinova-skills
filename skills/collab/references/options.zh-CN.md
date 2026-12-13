@@ -144,37 +144,3 @@ check.build:
 ## 升级到 3.0
 
 保留已有配置，包括显式 `git.commit`。缺失时补 `manual`。提醒用户只读免日志、微改简记、单角色日志可合并为一段、有限跨角色同步、按影响自检、独立验收、恢复记录和自动接力停止条件。旧副本无清单，先核对本地差异再确认替换。无需迁移项目文档或补写历史日志。
-
-## 从 project-role 升级
-
-project-role 1.x 用文档语言把配置写成列表。逐行对应到 YAML 的键；「无」/ none 写成空值。
-
-| project-role 的行（zh-CN / en） | collab 的键和取值 |
-| --- | --- |
-| 协议版本 / Protocol version | `version`：旧版本号，例如 `1.1.0` |
-| 项目 / Project：名称、简介、技术栈 | `project.name`、`project.summary`、`project.stack` |
-| 语言 / Language：沟通、文档、文件名 | `lang.comm`；`lang.doc`：简体中文 → `zh-CN`，English → `en`，其他照写；`lang.filename`：中文 → `zh`，英文 → `en` |
-| 角色 / Roles | `roles`：产品 / PM → `product`，设计 / Designer → `design`，开发 / Developer → `develop`，测试 / Tester → `test` |
-| 文档范围 / Doc scope、项目文档根、模块文档目录 | `doc.scope`：项目级 / project → `project`，模块级 / module → `module`，两者 / both → `both`；`doc.root`；`doc.module_dir` |
-| 模块对应表 / Module map | `doc.module_map`：表格每行写成一行 `<目录> \| <类型> \| yes/no` |
-| 里程碑 / Milestones | `milestones`：启用 / on → `true`，不启用 / off → `false` |
-| 测试 / Tests | `test.kind`：不启用 / off → `none`，单元测试 / unit → `unit`，E2E → `e2e`，单元测试 + E2E / unit + E2E → `unit+e2e` |
-| 单元测试 / Unit tests：位置、增量、全量 | `test.unit_location`、`test.unit_cmd`、`test.unit_full_cmd` |
-| E2E：位置、工具、执行 | `test.e2e_location`、`test.e2e_tool`、`test.e2e_cmd` |
-| 不写测试的目录 / Directories without tests | `test.exclude` |
-| 开发检查 / Developer checks | `check.lint`、`check.type`、`check.build` |
-| 日志 / Logs：粒度、时区 | `log.granularity`：每步一篇 / per step → `step`，同类合并 / merged → `merge`；`log.timezone` |
-| Git：提交方式、提交规范 | `git.commit`：自行提交 / auto commit → `auto`，不提交 / no commit → `manual`；`git.convention` |
-| 注释规范 / Comments | `comments`：不约定 / none → `none`，JSDoc → `jsdoc`，其他照写路径 |
-| 编码规范 / Coding standards | `project.coding_rules` |
-| 协议细则 / Protocol docs | `agents_dir` |
-
-2.0 新增、需要和用户确认的配置项：`relay`（默认 `ask`）、`test.dev_self_check`（默认 `true`）、`shims`、`vendor`。
-
-需要告诉用户的 2.0 行为变化：
-
-- 「一步」有了定义：一次用户请求或一次角色交接，以先到者为准。
-- 日志和工作内容放进同一个提交；日志不再记录 commit 哈希，也不再单独提交日志。
-- 有测试角色且启用单元测试时，开发现在可以执行自己写的单元测试做自检，除非 `test.dev_self_check` 设为 `false`。
-- AI 用 `date` 取时间，不再估计；新建日志前先找同主题的已有日志。
-- 生成的文件带内容哈希，手改会被发现，不会被直接覆盖。

@@ -144,37 +144,3 @@ These rules are what the protocol rests on; there is no switch for them:
 ## Upgrading to 3.0
 
 Preserve existing settings including explicit `git.commit`. A missing value defaults to `manual`. Explain read-only and minor edit exceptions, single-paragraph solo logs, limited sync edits, impact-based self-checks, independent acceptance, resumption records and relay stop conditions. Review local differences before replacing an older copy without an inventory. Existing project docs and historical logs need no migration.
-
-## Upgrading from project-role
-
-project-role 1.x wrote the config as a bulleted list in the document language. Map each line to the YAML keys; "无" / "none" becomes an empty value.
-
-| project-role line (zh-CN / en) | collab keys and values |
-| --- | --- |
-| 协议版本 / Protocol version | `version`: the old version, e.g. `1.1.0` |
-| 项目 / Project: name, summary, stack | `project.name`, `project.summary`, `project.stack` |
-| 语言 / Language: conversation, documents, file names | `lang.comm`; `lang.doc`: 简体中文 → `zh-CN`, English → `en`, others as named; `lang.filename`: 中文 → `zh`, 英文 → `en` |
-| 角色 / Roles | `roles`: 产品 / PM → `product`, 设计 / Designer → `design`, 开发 / Developer → `develop`, 测试 / Tester → `test` |
-| 文档范围 / Doc scope, doc root, module doc dir | `doc.scope`: 项目级 / project → `project`, 模块级 / module → `module`, 两者 / both → `both`; `doc.root`; `doc.module_dir` |
-| 模块对应表 / Module map | `doc.module_map`: one `<directory> \| <kind> \| yes/no` line per table row |
-| 里程碑 / Milestones | `milestones`: 启用 / on → `true`, 不启用 / off → `false` |
-| 测试 / Tests | `test.kind`: 不启用 / off → `none`, 单元测试 / unit → `unit`, E2E → `e2e`, 单元测试 + E2E / unit + E2E → `unit+e2e` |
-| 单元测试 / Unit tests: location, incremental, full | `test.unit_location`, `test.unit_cmd`, `test.unit_full_cmd` |
-| E2E: location, tool, run | `test.e2e_location`, `test.e2e_tool`, `test.e2e_cmd` |
-| 不写测试的目录 / Directories without tests | `test.exclude` |
-| 开发检查 / Developer checks | `check.lint`, `check.type`, `check.build` |
-| 日志 / Logs: granularity, time zone | `log.granularity`: 每步一篇 / per step → `step`, 同类合并 / merged → `merge`; `log.timezone` |
-| Git: commit mode, convention | `git.commit`: 自行提交 / auto commit → `auto`, 不提交 / no commit → `manual`; `git.convention` |
-| 注释规范 / Comments | `comments`: 不约定 / none → `none`, JSDoc → `jsdoc`, otherwise the path |
-| 编码规范 / Coding standards | `project.coding_rules` |
-| 协议细则 / Protocol docs | `agents_dir` |
-
-New in 2.0, to confirm with the user: `relay` (default `ask`), `test.dev_self_check` (default `true`), `shims`, `vendor`.
-
-Behavior changes in 2.0 to tell the user about:
-
-- A "step" is defined as one user request or one handoff, whichever comes first.
-- The log goes into the same commit as the work; logs no longer record commit hashes, and there are no separate log commits.
-- With a Tester and unit tests, the Developer may now self-check their own unit tests unless `test.dev_self_check` is `false`.
-- The AI gets the time from `date` instead of estimating it, and looks for an existing log on the same topic before creating one.
-- Generated files carry a content hash, so edits by hand are detected instead of being overwritten.
