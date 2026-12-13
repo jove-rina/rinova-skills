@@ -18,7 +18,7 @@ Write to `test/reports/YYYY-MM-DD-topic.md`.
 
 ## Round N (YYYY-MM-DD)
 
-- Commits under test: <short commit hashes from the developer log>
+- Version under test: <git rev-parse --short HEAD at the time of the run>
 
 | Type | Command / case | Result |
 | --- | --- | --- |

@@ -4,7 +4,9 @@
 
 This document explains how the "Collaboration config" becomes the target project's AGENTS.md and protocol docs. The principle is **trim by config**: generate only what the selected roles and options need, and leave no conditionals in the output, so every line the AI reads applies to this project.
 
-Protocol version: **1.1.0**
+`scripts/collab.py` implements these rules; use it whenever Python 3.8+ is available. This document is its specification, and the procedure to follow by hand when Python is not available.
+
+Protocol version: **2.0.0**
 
 ## 1. Which template set
 
@@ -12,8 +14,8 @@ There are two built-in template sets, `templates/zh-CN/` and `templates/en/`. Th
 
 | Document language `lang.doc` | Templates | File names |
 | --- | --- | --- |
-| Simplified Chinese | `zh-CN` | per `lang.filename`: Chinese (default) or English (via the mapping in section 5) |
-| English | `en` | English |
+| `zh-CN` | `zh-CN` | per `lang.filename`: Chinese (`zh`, default) or English (`en`, via the mapping in section 5) |
+| `en` | `en` | English |
 | Any other language | `en`, then translate the text into that language | English |
 
 All template paths below are relative to the selected set, written `<locale>/`.
@@ -34,8 +36,10 @@ All template paths below are relative to the selected set, written `<locale>/`.
 | README template | `agents-docs/templates/README模板.md` | `agents-docs/templates/readme.md` | always |
 | Milestone README template | `agents-docs/templates/里程碑README模板.md` | `agents-docs/templates/milestone-readme.md` | `milestones` |
 | Test report template | `agents-docs/templates/测试报告模板.md` | `agents-docs/templates/test-report.md` | `role.test` |
+| Shims | — | — | each file listed in `shims` that does not exist yet |
+| Copy of collab | — | — | `vendor` is set: `<vendor>collab/` |
 
-Files under `agents-docs/` are generated into `<agents_dir>/`, keeping their relative paths.
+Files under `agents-docs/` are generated into `<agents_dir>/`, keeping their relative paths. A shim contains a marker comment and one line, `@AGENTS.md`. The copy of collab is this skill directory without `scripts/verify.py`.
 
 The installer **generates only the files above**. It does not create project documents such as `README.md` or requirements, and it creates no empty directories; each role creates documents as real work needs them.
 
@@ -56,21 +60,24 @@ Operators: `!` (not), `&&` (and), `||` (or); parentheses are allowed.
 | Condition | True when |
 | --- | --- |
 | `role.product` / `role.design` / `role.develop` / `role.test` | PM / Designer / Developer / Tester is selected |
+| `roles.multi` | more than one role is selected |
+| `relay.auto` | `relay` is `auto` |
 | `scope.project` / `scope.module` / `scope.both` | `doc.scope` is exactly project / module / both |
 | `has.module` | `doc.scope` is module or both |
 | `milestones` | milestones are on |
 | `test.unit` / `test.e2e` | unit tests / E2E are on |
-| `test.any` | `test.kind` is not "off" |
-| `log.step` / `log.merge` | log granularity is per step / merged |
-| `git.commit` | the AI commits on its own |
+| `test.any` | `test.kind` is not `none` |
+| `test.self_check` | Developer and Tester are selected, unit tests are on, and `test.dev_self_check` is true |
+| `log.step` / `log.merge` | log granularity is `step` / `merge` |
+| `git.commit` | `git.commit` is `auto` |
 | `comments.jsdoc` / `comments.file` | the comment standard is JSDoc / a project file |
-| `filename.en` | generated file names are English (always true for en; true for zh-CN when `lang.filename` is English) |
-| `has.coding_rules` | `project.coding_rules` is not "none" |
-| `has.exclude` | `test.exclude` is not "none" |
-| `has.checks` | at least one of `check.lint`, `check.type`, `check.build` is not "none" |
-| `has.unit_cmd` / `has.e2e_cmd` | `test.unit_cmd` / `test.e2e_cmd` is not "none" |
+| `filename.en` | generated file names are English (always true for en; true for zh-CN when `lang.filename` is `en`) |
+| `has.coding_rules` | `project.coding_rules` is set |
+| `has.exclude` | `test.exclude` is set |
+| `has.checks` | at least one of `check.lint`, `check.type`, `check.build` is set |
+| `has.unit_cmd` / `has.e2e_cmd` | `test.unit_cmd` / `test.e2e_cmd` is set |
 
-`<!-- # ... -->` comments are notes for the installer; remove them when generating.
+`<!-- # ... -->` comments are notes for the installer; remove them when generating. The config block contains no conditional blocks.
 
 Conditional blocks and placeholders inside code fences (` ``` `) are processed too; the directory trees and log templates rely on this.
 
@@ -81,6 +88,10 @@ Conditional blocks and placeholders inside code fences (` ``` `) are processed t
 | Placeholder | zh-CN | en |
 | --- | --- | --- |
 | `{{version}}` | protocol version | same |
+| `{{sha}}` | content hash of the generated block (section 7) | same |
+| `{{source}}` | where to get collab: `https://github.com/rina-coding/rinova-skills`; with `vendor`, `<vendor>collab/ · ` followed by that URL | same |
+| `{{lang.doc}}` | 简体中文 | `English` for `en`; the language name as configured otherwise |
+| `{{y:KEY}}` | the value of KEY written as YAML (section 7); only in the config block | same |
 | `{{roles.list}}` | selected roles in chain order joined by 「、」; role names 产品、设计、开发、测试 | joined by `, `; role names PM, Designer, Developer, Tester |
 | `{{roles.chain}}` | selected roles joined by ` → `; a single role is just its name | same |
 | `{{roles.infer}}` | only the selected roles, joined by 「；」: 写需求 → 产品；出视觉稿 → 设计；改代码、写单测 → 开发；执行测试、写 E2E、出报告 → 测试 | joined by `; `: writing requirements → PM; producing mockups → Designer; changing code or writing unit tests → Developer; running tests, writing E2E or test reports → Tester |
@@ -92,13 +103,13 @@ Conditional blocks and placeholders inside code fences (` ``` `) are processed t
 
 Log directory names are always `product`, `design`, `develop`, `test`, in every language.
 
-Command and path values (`*_cmd`, `check.*`, `test.exclude`, `project.coding_rules`, `doc.root`, `doc.module_dir`, `agents_dir`) are stored raw in the config block, without backticks; the templates add them. Descriptive values (`*_location`, `test.e2e_tool`, `doc.module_map`) may carry their own Markdown.
+Command and path values are stored raw in the config, without backticks; the templates add them. Descriptive values (`*_location`, `test.e2e_tool`, `doc.module_map`) may carry their own Markdown.
 
-When a value is "none" (zh-CN: 「无」), drop that item from the rules and protocol docs (the config block still records it, without backticks): if it fills a whole line or table row, delete the line; if it shares a line with other items (like the three commands on the developer checks line), delete only that item.
+An empty value renders as 「无」 (zh-CN) or `none` (en). Outside the config block, every line that then contains `` `无` `` or `` `none` `` is deleted, so a command or path that is not set drops its whole line or table row.
 
 ## 5. File name mapping
 
-Used only with the zh-CN templates when `lang.filename` is English: replace generated file names, and file names mentioned in the text, according to this table. The en templates already use English names.
+Used only with the zh-CN templates when `lang.filename` is `en`: replace generated file names, and file names mentioned in the text, according to this table. The en templates already use English names.
 
 | Chinese | English |
 | --- | --- |
@@ -128,35 +139,55 @@ The entry document is always `README.md` and folder names are always English. Pr
 
 ## 6. Language
 
-- `lang.doc` selects the template set (section 1). For any other language, generate from the en templates, then translate the text into that language; keep the structure, rules, code identifiers, file names, and marker comments unchanged.
+- `lang.doc` selects the template set (section 1). For any other language, generate from the en templates, then translate the text into that language; keep the structure, rules, code identifiers, file names, and marker comments unchanged. Then run `collab.py stamp` so the hashes match the translated text.
 - `lang.comm` becomes the first instruction in AGENTS.md.
-- The config block is written in the document language, and its opening marker records the template language: `<!-- project-role:config BEGIN lang=zh-CN ... -->` or `lang=en`. Upgrades and config changes use it to pick the templates and read values using the zh-CN / en table in `options.md`.
+- The config block uses the same English keys and values in every language; only its comments follow the template language.
 
-## 7. Steps
+## 7. Markers, hashes, and the config block
 
-1. Read the config (from the interview when installing; from the existing config block when upgrading or changing it).
-2. Pick the template set per section 1, then process every template in "Outputs" whose condition holds:
+AGENTS.md has three parts in a fixed order:
+
+1. The generated block, from `<!-- collab:generated <version> sha=<hash> BEGIN… -->` to `<!-- collab:generated END -->`: the generated rules.
+2. The config block, from `<!-- collab:config BEGIN… -->` to `<!-- collab:config END -->`: a heading, one sentence, and the config in a ` ```yaml ` fence.
+3. "Project notes" (zh-CN: 项目补充): maintained by the project; the installer never touches it.
+
+Regeneration replaces the two blocks and keeps everything before and after them.
+
+The first line of every file generated in `agents_dir` is a marker in the document language:
+
+- zh-CN: `<!-- 由 collab {{version}} 生成（sha=<hash>）。要改规则，请改 AGENTS.md 的「协作配置」后让 AI 用 collab 重新生成，不要手改本文件。collab：{{source}} -->`
+- en: `<!-- Generated by collab {{version}} (sha=<hash>). To change the rules, edit "Collaboration config" in AGENTS.md and ask the AI to regenerate with collab. Do not edit this file by hand. collab: {{source}} -->`
+
+`<hash>` is the first 12 hex digits of the SHA-256 of the UTF-8 text it covers: for AGENTS.md, everything after the BEGIN line up to `<!-- collab:generated END -->`; for a protocol doc, everything after the first line. A file whose hash no longer matches was edited by hand. When generating by hand without a way to compute hashes, write `sha=none`; such files are treated as unverified.
+
+Config values are written as YAML: an empty value as nothing after the colon; booleans as `true` / `false`; `doc.module_map` as `- item` lines; other lists as `[a, b]`; a string in double quotes when it starts with a YAML indicator character, contains `: ` or ` #`, or could be read as a boolean, null, or number.
+
+## 8. Steps
+
+What `collab.py generate` does; follow the same steps by hand:
+
+1. **Read the config**: from the file given with `--config`, otherwise from the config block in AGENTS.md. Refuse when the config or the existing generated block is from a newer collab. Fill missing options with defaults and report them. Validate: every key known and every value allowed; required values present; at least one role; a module map for module or both scope; a Developer or Tester when testing is on; a unit test location when unit tests are on; an E2E location and tool when E2E is on.
+2. **Render** every output in section 2 whose condition holds:
    1. Evaluate conditional blocks, keep the true branches, and remove every `@if` / `@else` / `@end` and `<!-- # -->` comment;
-   2. Replace placeholders and drop "none" items;
+   2. Replace placeholders and drop lines with empty values (section 4);
    3. Map file names per section 5 when needed;
-   4. Tidy up: remove sections and tables emptied by trimming (keep sections and tables that are empty by design for users to fill in, such as "Process" in the log template or the "Defects" table in the test report); renumber ordered lists; collapse runs of blank lines;
-   5. Translate the text if the document language is "other".
-3. The first line of every file generated in `agents_dir` is a generated marker in the document language:
-   - zh-CN: `<!-- 由 project-role {{version}} 生成。要改规则，请改 AGENTS.md 的「协作配置」后让 AI 重新生成，不要手改本文件。 -->`
-   - en: `<!-- Generated by project-role {{version}}. To change the rules, edit "Collaboration config" in AGENTS.md and ask the AI to regenerate. Do not edit this file by hand. -->`
-4. AGENTS.md has three parts in a fixed order:
-   1. The `project-role:generated` block: the generated rules;
-   2. The `project-role:config` block: the collaboration config;
-   3. "Project notes" (zh-CN: 项目补充): maintained by the project; the installer never touches it.
+   4. Tidy up: renumber ordered lists and collapse runs of blank lines. Sections and tables that are empty by design for users to fill in stay, such as "Process" in the log template or the "Defects" table in the test report;
+   5. Add the marker and hash (section 7).
+3. **Assemble AGENTS.md**: replace the generated and config blocks and keep the rest. An AGENTS.md without markers is either kept under "Project notes" (merge) or replaced (overwrite), as the user decides.
+4. **Protect hand edits**: a file whose hash does not match, or a file at an output path that collab did not generate, is overwritten only with the user's consent (`--force`). Without consent nothing is written.
+5. **Obsolete files**: generated files in `agents_dir`, and in the directories the old generated block linked to, that the config no longer produces; and collab shims no longer listed in `shims`. List them; delete them only with the user's consent (`--prune`).
+6. **Shims**: create each listed shim that does not exist. Never modify an existing file; ask the user to add `@AGENTS.md` to it instead.
+7. **Copy of collab**: with `vendor`, replace `<vendor>collab/` with a fresh copy, but only if the directory is missing or already a copy of collab.
+8. **Translate** if the document language is "other", then stamp the hashes.
 
-## 8. Self-check
+## 9. Self-check
 
-Check each item after generating; fix anything that fails before delivering:
+`collab.py` checks these after rendering and `collab.py check` repeats them on an installed project. When generating by hand, check each one:
 
 - [ ] No leftover `{{`, `@if`, `@else`, `@end`, or `<!-- #` in the generated files.
-- [ ] `AGENTS.md` is at most **8 KB** (`wc -c AGENTS.md`) and each protocol doc at most **12 KB**. If AGENTS.md is too large, move explanations into the protocol docs and keep only hard rules and routing in AGENTS.md.
+- [ ] `AGENTS.md` is at most **8 KB** and each protocol doc at most **12 KB**. If AGENTS.md is too large, move explanations into the protocol docs and keep only hard rules and routing in AGENTS.md.
+- [ ] Relative links in AGENTS.md and the protocol docs all resolve.
 - [ ] Unselected roles have no responsibilities, write scope, workflow steps, or handoff rows in the output.
 - [ ] Disabled options (milestones, unit tests, E2E, comment standard) leave no rules behind.
-- [ ] All generated files are in one language (apart from code identifiers), with no wording from the other template set.
-- [ ] Relative links in AGENTS.md and the protocol docs all resolve.
+- [ ] All generated files are in one language (apart from code identifiers and config values), with no wording from the other template set.
 - [ ] Commands and paths in the generated text match the config block.

@@ -6,7 +6,7 @@
 All project documents live in `{{doc.root}}`, called the "doc root" below.
 <!-- @end -->
 <!-- @if scope.module -->
-Documents follow their module and live in `<module>/{{doc.module_dir}}/`, called the "doc root" below. Identify modules from "Collaboration config · Module map" in AGENTS.md; do not centralize them in `{{doc.root}}`.
+Documents follow their module and live in `<module>/{{doc.module_dir}}/`, called the "doc root" below. Identify modules from `doc.module_map` in "Collaboration config" in AGENTS.md; do not centralize them in `{{doc.root}}`.
 <!-- @end -->
 <!-- @if scope.both -->
 Documents live at two levels with the same internal structure; both are called the "doc root" below:
@@ -24,7 +24,7 @@ Documents live at two levels with the same internal structure; both are called t
 <!-- @end -->
 <!-- @if has.module -->
 
-Modules come in two kinds, given by the "UI" column of the module map:
+Modules come in two kinds, given by the third column of each `doc.module_map` line (yes means it has a UI):
 
 - **With UI** (components, pages, etc.): <!-- @if role.design -->the Designer joins when the UI changes. <!-- @end --><!-- @if test.e2e -->E2E tests may be written.<!-- @end -->
 - **Logic only**: <!-- @if role.design -->no design step. <!-- @end --><!-- @if test.e2e -->no E2E tests.<!-- @end -->

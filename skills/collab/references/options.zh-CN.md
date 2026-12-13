@@ -2,113 +2,173 @@
 
 > English: [options.md](options.md)。两份内容等价，修改时同步。
 
-安装或改配置时按本文访谈用户。访谈的结果写进目标项目 AGENTS.md 的「协作配置」块，这个块是生成规则正文的唯一依据。配置块用文档语言书写，各配置值的中英写法见文末「中英对照」。
+安装或修改配置时，按本文件访谈用户。结果写进目标项目 AGENTS.md「协作配置」下的 YAML 块，它是生成规则的唯一依据。`scripts/collab.py` 里有同样的配置项和默认值，并会校验每一份配置。
+
+## 预设
+
+先选预设，再调整个别配置项。所有预设都使用 `relay: ask`、`log.granularity: merge`、`git.commit: auto` 和 `test.dev_self_check: true`。
+
+| 预设 | 角色 | 里程碑 | 适合 |
+| --- | --- | --- | --- |
+| `solo` | 开发 | 不启用 | 一个人配合 AI：AI 写代码，启用测试时也跑测试，并记日志 |
+| `dev-test` | 开发、测试 | 不启用 | AI 写完代码再以测试身份验证，或者开发加测试的组合 |
+| `team` | 产品、设计、开发、测试 | 启用 | 真实团队，或者从需求一路走到测试报告的完整链路 |
 
 ## 访谈方式
 
-1. **先探测，再提问**：先看仓库里有什么（目录结构、`package.json` / `pyproject.toml` / `go.mod` / `Makefile`、测试框架、lint 配置、commitlint、已有的 AGENTS.md 和 `docs/`、`git config user.name`），用探测结果填好默认值。
-2. **只问关键项**：下表标「必问」的逐项确认；标「确认」的把探测值给用户过目；其余直接取默认值，写在配置草稿里让用户一并核对。
-3. **一次给出草稿**：把整份配置草稿列给用户，用户可以「全部采用」或逐项修改。有提问工具就用提问工具，没有就用普通文字提问。
-4. **探测不到又没有默认值**的项（例如命令）问用户；用户也不清楚的，写「无」，生成时去掉对应内容。不要编造命令。
+1. **先探测，再提问**：先看仓库已有的东西（目录结构、`package.json` / `pyproject.toml` / `go.mod` / `Makefile`、测试框架、lint 配置、commitlint、已有的 AGENTS.md 和 `docs/`、`.claude/` 和 `.gemini/`、`git config user.name`），据此填默认值。
+2. **先问预设和文档语言**：它们决定默认值和模板。
+3. **出草稿**：执行 `collab.py draft --preset <预设> --lang <语言>`，输出到项目外的临时文件，填上探测到的值（直接改文件，或者用 `--set key=value`）。
+4. **一次列出草稿**：把整份草稿一次列给用户。标为「必问」的逐项确认；标为「确认」的展示探测结果；其余项沿用默认值，列出来供用户检查。有提问工具就用提问工具，没有就用文字。
+5. **探测不到又没有默认值**（例如各种命令）：问用户。用户也不清楚的就留空，对应内容不生成。不要编造命令。
 
-## 配置项一览
+## 配置格式
 
-| 键 | 配置项 | 可选值 | 默认值 | 访谈 |
+```yaml
+roles: [develop, test]
+test.unit_cmd: pnpm vitest related --run
+doc.module_map:
+  - packages/ui | 组件库 | yes
+check.build:
+```
+
+- 每行一个扁平的键，`key: value`。列表写成 `[a, b]`，或每行一个 `- item`。
+- 值留空表示「无」，相关规则不生成。
+- 值以 `` ` ``、`*`、`&`、`!`、`|`、`>`、`'`、`"`、`%`、`@`、`#` 开头，或者包含 `: `、` #` 时，用 `"..."` 括起来。
+- 角色和语言可以写中文（`产品`、`开发`、`简体中文`、`英文` 等），脚本会统一转换。
+- 重新生成时，脚本用当前的值按模板重写整个配置块；自己的说明写进「项目补充」。
+
+## 全部配置项
+
+| 键 | 配置项 | 取值 | 默认 | 访谈 |
 | --- | --- | --- | --- | --- |
-| `project.name` | 项目名称 | 文本 | 仓库目录名 | 确认 |
-| `project.summary` | 一句话简介 | 文本 | 从 README 提炼 | 确认 |
+| `version` | 协议版本 | 由 collab 写入 | 当前版本 | — |
+| `project.name` | 项目名 | 文本 | 仓库目录名 | 确认 |
+| `project.summary` | 一句话简介 | 文本 | 取自 README | 确认 |
 | `project.stack` | 技术栈 | 文本 | 从依赖清单探测 | 确认 |
-| `project.coding_rules` | 已有编码规范的位置 | 路径列表 / 无 | 探测 `.cursor/rules/`、`CONTRIBUTING.md` 等 | 确认 |
-| `lang.comm` | 与用户沟通的语言 | 任意语言 | 跟随用户当前使用的语言 | 确认 |
-| `lang.doc` | 文档与日志的语言，同时决定模板 | 简体中文 / English / 其他语言 | 同 `lang.comm` | **必问** |
-| `lang.filename` | 文档文件名的语言（仅 `lang.doc` 为简体中文时可选） | 中文 / 英文 | 中文 | — |
-| `roles` | 参与的角色 | 产品、设计、开发、测试中任选，至少一个 | 四个全选 | **必问** |
-| `doc.scope` | 文档范围 | 项目级 / 模块级 / 两者 | 项目级 | **必问** |
-| `doc.root` | 项目文档根目录 | 路径 | `docs/` | — |
-| `doc.module_dir` | 模块文档目录名 | 目录名 | `__docs__` | 选模块级或两者时确认 |
-| `doc.module_map` | 模块对应表：类型、目录、是否有界面 | 表格 | 按目录结构起草 | 选模块级或两者时**必问** |
-| `milestones` | 是否启用里程碑 | 启用 / 不启用 | 启用 | — |
-| `test.kind` | 测试形式 | 不启用 / 单元测试 / E2E / 单元测试 + E2E | 探测到测试框架时为「单元测试」，否则「不启用」 | **必问** |
-| `test.unit_location` | 单元测试位置与命名 | 例：与源码同目录 `*.test.ts`；模块内 `__tests__/`；根目录 `tests/` | 按现有测试文件探测 | 启用单元测试时确认 |
-| `test.unit_cmd` | 增量单测命令（只跑与改动相关的） | 命令 / 无 | 按测试框架推断 | 启用单元测试时确认 |
-| `test.unit_full_cmd` | 全量单测命令 | 命令 / 无 | `package.json` 的 `test` 脚本等 | 启用单元测试时确认 |
-| `test.e2e_location` | E2E 脚本位置与命名 | 路径 | 探测 | 启用 E2E 时确认 |
-| `test.e2e_tool` | E2E 工具与运行载体 | 例：Playwright，在开发服务的页面上跑 | 探测 | 启用 E2E 时确认 |
-| `test.e2e_cmd` | E2E 执行命令 | 命令 / 无 | 探测 | 启用 E2E 时确认 |
-| `test.exclude` | 不写测试的目录 | 路径列表 / 无 | 无 | 启用测试时确认 |
-| `check.lint` | 改动文件 lint 命令 | 命令 / 无 | 探测 | 有开发角色时确认 |
-| `check.type` | 类型检查命令 | 命令 / 无 | 探测 | 有开发角色时确认 |
-| `check.build` | 构建命令 | 命令 / 无 | 探测 | 有开发角色时确认 |
-| `log.granularity` | 日志粒度 | 每步一篇 / 同类合并 | 同类合并 | **必问** |
+| `project.coding_rules` | 已有编码规范的位置 | 路径 / 留空 | 探测 `.cursor/rules/`、`CONTRIBUTING.md` 等 | 确认 |
+| `lang.comm` | 与用户沟通的语言 | 任意语言 | 用户正在使用的语言 | 确认 |
+| `lang.doc` | 文档和日志的语言，同时决定模板 | `zh-CN` / `en` / 其他语言名 | 同 `lang.comm` | **必问** |
+| `lang.filename` | 文档文件名的语言（仅 `lang.doc` 为 `zh-CN` 时） | `zh` / `en` | `zh` | `zh-CN` 时确认 |
+| `roles` | 参与的角色 | `product`、`design`、`develop`、`test` 任选，至少一个 | 按预设 | **必问** |
+| `relay` | 同一个 AI 承担多个角色时，交接点停下还是直接以下一个角色继续 | `ask` / `auto` | `ask` | 多于一个角色时确认 |
+| `doc.scope` | 文档范围 | `project` / `module` / `both` | `project` | **必问** |
+| `doc.root` | 项目文档根 | 路径 | `docs/` | — |
+| `doc.module_dir` | 模块文档目录名 | 目录名 | `__docs__` | 模块级或两者时确认 |
+| `doc.module_map` | 模块对应表 | 每行 `<目录> \| <类型> \| yes/no`（有无界面） | 按目录结构起草 | 模块级或两者时**必问** |
+| `milestones` | 是否启用里程碑 | `true` / `false` | 按预设 | 确认 |
+| `test.kind` | 测试 | `none` / `unit` / `e2e` / `unit+e2e` | 探测到测试框架为 `unit`，否则 `none` | **必问** |
+| `test.dev_self_check` | 有测试角色时，开发能否执行自己新写或改动的单元测试做自检 | `true` / `false` | `true` | 开发、测试、单元测试都启用时确认 |
+| `test.unit_location` | 单元测试位置与命名 | 例如与源码同目录 `*.test.ts`；模块内 `__tests__/` | 从已有测试探测 | 启用单元测试时确认 |
+| `test.unit_cmd` | 增量单元测试命令（只跑与改动相关的测试） | 命令 / 留空 | 按测试框架推断 | 启用单元测试时确认 |
+| `test.unit_full_cmd` | 全量单元测试命令 | 命令 / 留空 | 例如 `package.json` 的 `test` 脚本 | 启用单元测试时确认 |
+| `test.e2e_location` | E2E 位置与命名 | 路径 | 探测 | 启用 E2E 时确认 |
+| `test.e2e_tool` | E2E 工具与运行载体 | 例如 Playwright 跑 dev server | 探测 | 启用 E2E 时确认 |
+| `test.e2e_cmd` | E2E 执行命令 | 命令 / 留空 | 探测 | 启用 E2E 时确认 |
+| `test.exclude` | 不写测试的目录 | 路径 / 留空 | 留空 | 启用测试时确认 |
+| `check.lint` | 只查改动文件的 lint 命令 | 命令 / 留空 | 探测 | 有开发时确认 |
+| `check.type` | 类型检查命令 | 命令 / 留空 | 探测 | 有开发时确认 |
+| `check.build` | 构建命令 | 命令 / 留空 | 探测 | 有开发时确认 |
+| `log.granularity` | 日志粒度 | `step` / `merge` | `merge` | **必问** |
 | `log.timezone` | 日志时区 | 时区名 | 本机时区 | — |
-| `git.commit` | AI 是否自行 commit | 自行提交 / 不提交 | 自行提交 | — |
-| `git.convention` | 提交信息规范 | 文本 | 有 commitlint 配置时照它，否则 Conventional Commits（`<type>: <描述>`） | 确认 |
-| `comments` | 代码注释规范 | 不约定 / JSDoc / 项目里的规范文件路径 | 不约定 | — |
+| `git.commit` | AI 是否自行提交 | `auto` / `manual` | `auto` | 确认 |
+| `git.convention` | 提交信息规范 | 文本 | 有 commitlint 配置就照它，否则用 Conventional Commits | 确认 |
+| `comments` | 代码注释规范 | `none` / `jsdoc` / 项目内规范文件路径 | `none` | — |
 | `agents_dir` | 协议细则目录 | 路径 | `docs/agents/` | — |
+| `shims` | 额外生成、用来引入 AGENTS.md 的入口文件 | `CLAUDE.md`、`GEMINI.md` 任选 / 留空 | 留空；有 `.claude/` 或 `.gemini/` 时建议对应的那个 | 确认 |
+| `vendor` | 在项目里存放 collab 副本的目录 | 路径，例如 `.agents/skills/` / 留空 | 留空 | 团队使用时确认 |
 
 ## 各项说明
 
 ### 语言 `lang.*`
 
-- 简体中文用 zh-CN 模板，English 用 en 模板，两套都是内置的完整模板。
-- 其他语言（例如日本語）用 en 模板生成，再翻译成该语言；文件名保持英文。
-- 沟通语言和文档语言可以不同，例如和用户用中文沟通、文档写英文。
+- `zh-CN` 用 zh-CN 模板，`en` 用 en 模板，两套都是完整内置的。
+- 其他语言（例如日语）用 en 模板生成，由 AI 翻译，再用 `collab.py stamp` 重新计算哈希；文件名保持英文。
+- 沟通语言和文档语言可以不同，例如和用户用中文沟通、文档用英文写。
 
-### 角色 `roles`
+### 角色 `roles` 与接力 `relay`
 
-- 默认链路是 **产品 → 设计 → 开发 → 测试**。选中的角色按这个顺序串成链路，没选的环节直接跳过。
-- 常见组合：四个全选；开发 + 测试；只有开发。
-- 只选了一个角色时，交接和越界规则都从简，但写入范围和日志规则照常生效。
+- 链路为 **产品 → 设计 → 开发 → 测试**。选中的角色按这个顺序组成链路，没选的环节跳过。
+- 只有一个角色时，交接和边界规则随之精简，但写入范围和日志照常适用。
+- `relay` 在同一个 AI 于一次会话里承担多个角色时起作用。`ask`（默认）：做完一个角色的一步就停下，说明交给谁，用户同意后再以下一个角色继续。`auto`：直接以下一个角色继续，直到链路走完。
 
 ### 文档范围 `doc.scope`
 
 | 取值 | 含义 | 适合 |
 | --- | --- | --- |
-| 项目级 | 所有文档放在 `doc.root` 下，没有模块文档目录 | 小项目、单体应用、文档以整个项目为单位 |
-| 模块级 | 文档跟着模块走，放在 `<模块>/<doc.module_dir>/` | 组件库、模块独立迭代的大仓库 |
-| 两者 | 全局和跨模块的内容放项目级，只关乎单个模块的放模块级 | 既有全局规划又有模块独立迭代 |
+| project | 所有文档都在 `doc.root` 下，不建模块文档目录 | 小项目、单体应用、文档按整体组织 |
+| module | 文档跟着模块走，放在 `<模块>/<doc.module_dir>/` | 组件库、模块各自独立迭代的大仓库 |
+| both | 全局和跨模块的内容放项目层，只关乎单个模块的放模块层 | 既有全局规划又有独立模块的项目 |
 
-### 测试 `test.kind`
+### 测试 `test.*`
 
-- 「不启用」：生成内容里不出现任何测试相关规则；有测试角色时，测试改为按验收口径做人工验证并出报告。
-- 有测试角色时：**开发编写单元测试但不执行**，单元测试由测试执行；E2E 由测试编写并执行。
-- 没有测试角色时：开发编写并执行单元测试；启用 E2E 时也由开发编写并执行。
-- 测试只跑增量，全量命令只在用户明确要求时使用。
+- `none`：产物里没有任何测试规则。有测试角色时，测试按验收口径做人工验证并出报告。
+- 有测试角色时，正式执行、测试报告和回归都归测试，E2E 也由测试编写和执行。单元测试由开发编写：
+  - `test.dev_self_check: true`（默认）：开发可以用增量命令执行自己新写或改动的单元测试做自检，结果写进开发日志，不写进测试报告。
+  - `test.dev_self_check: false`：开发不执行任何测试。
+- 没有测试角色时：开发编写并执行单元测试；启用 E2E 时也由开发编写和执行。
+- 测试只跑增量；全量命令只在用户明确要求时使用。
 
-### 日志粒度 `log.granularity`
+### 一步、日志与提交
 
-| 取值 | 含义 |
-| --- | --- |
-| 每步一篇 | 每完成一步工作新建一篇日志 |
-| 同类合并 | 同一角色做同一主题（同一任务、同一缺陷、同一功能点）的工作写在同一篇，每步追加一节 |
+- **一步**指完成一次用户请求，或到达一次角色交接点，以先到者为准。每步结束时写日志；`git.commit: auto` 时同时提交。
+- `log.granularity`：
 
-两种粒度下，日志都要附上本步工作的 commit 哈希，日志本身单独提交。
+  | 取值 | 含义 |
+  | --- | --- |
+  | step | 每完成一步新建一篇日志 |
+  | merge | 同一角色、同一主题（同一任务、缺陷或功能点）的工作写进同一篇，每步追加一节；AI 先按文件名里的主题找已有日志 |
+
+- `git.commit: auto`：日志和这一步的工作内容放进同一个提交，日志里不记录 commit 哈希（用 `git log -- <日志文件>` 反查）。`manual`：AI 不提交，由用户把工作内容和日志一起提交。
+
+### shim `shims` 与副本 `vendor`
+
+- 有些工具读 `CLAUDE.md` 或 `GEMINI.md` 而不读 AGENTS.md。shim 是一个两行的文件，内容是引入 AGENTS.md（`@AGENTS.md`）。shim 只在文件不存在时新建；已有的文件不改，由 AI 请用户自己加上引入行。
+- `vendor` 把本 skill（不含 `scripts/verify.py`）复制到 `<vendor>collab/`，没装 skill 的队友也能重新生成。每次 `generate` 都会刷新副本。清空 `vendor` 不会删除已有副本。
 
 ## 不可配置的协议核心
 
-下列规则是这套协议成立的前提，不提供开关：
+以下规则是协议的根基，不提供开关：
 
-- 每个角色只写自己范围内的文件；别人负责的文档有问题，记进自己的日志转交，不代改。
-- 有测试角色时，开发不执行任何测试；开发可以跑 lint、类型检查、构建。
-- 测试只做增量测试，除非用户明确要求全量。
-- push 必须先经用户确认；在当前分支工作，不擅自切换或新建分支。
+- 每个角色只写自己范围内的文件。别人负责的文档有问题，写进自己的日志转交，不代改。
+- 有测试角色时，正式执行、测试报告和回归归测试；开发最多执行 `test.dev_self_check` 允许的自检，以及 lint、类型检查和构建。
+- 测试只跑增量，除非用户明确要求全量。
+- push 必须经用户同意。在当前分支工作，不擅自切换或新建分支。
 - 结构改动（移动、改名、拆分、合并，不改行为）和行为改动（新功能、缺陷修复）分开提交。
 - 启用里程碑时：根层文档只写现行最终形态，不链接里程碑；已归档的里程碑不回改，不作现行依据。
-- 每步工作都记日志。AI 自行提交时，先提交工作内容，再写日志（附 commit 哈希）并单独提交；不自行提交时，日志的「提交」一栏写「未提交」。
+- 每一步都要记日志。AI 自行提交时，日志和工作内容放在同一个提交里。
 - 文件夹名用英文；日志文件名只用小写字母、数字和 `-`。
 
-## 中英对照
+## 从 project-role 升级
 
-配置块按文档语言书写。读取配置时两种写法等价：
+project-role 1.x 用文档语言把配置写成列表。逐行对应到 YAML 的键；「无」/ none 写成空值。
 
-| 配置项 | zh-CN | en |
-| --- | --- | --- |
-| 角色 | 产品、设计、开发、测试 | PM, Designer, Developer, Tester |
-| 文档范围 | 项目级 / 模块级 / 两者 | project / module / both |
-| 里程碑 | 启用 / 不启用 | on / off |
-| 测试 | 不启用 / 单元测试 / E2E / 单元测试 + E2E | off / unit / E2E / unit + E2E |
-| 日志粒度 | 每步一篇 / 同类合并 | per step / merged |
-| Git | 自行提交 / 不提交 | auto commit / no commit |
-| 注释规范 | 不约定 / JSDoc / 文件路径 | none / JSDoc / file path |
-| 文件名 | 中文 / 英文 | —（总是英文） |
-| 空值 | 无 | none |
+| project-role 的行（zh-CN / en） | collab 的键和取值 |
+| --- | --- |
+| 协议版本 / Protocol version | `version`：旧版本号，例如 `1.1.0` |
+| 项目 / Project：名称、简介、技术栈 | `project.name`、`project.summary`、`project.stack` |
+| 语言 / Language：沟通、文档、文件名 | `lang.comm`；`lang.doc`：简体中文 → `zh-CN`，English → `en`，其他照写；`lang.filename`：中文 → `zh`，英文 → `en` |
+| 角色 / Roles | `roles`：产品 / PM → `product`，设计 / Designer → `design`，开发 / Developer → `develop`，测试 / Tester → `test` |
+| 文档范围 / Doc scope、项目文档根、模块文档目录 | `doc.scope`：项目级 / project → `project`，模块级 / module → `module`，两者 / both → `both`；`doc.root`；`doc.module_dir` |
+| 模块对应表 / Module map | `doc.module_map`：表格每行写成一行 `<目录> \| <类型> \| yes/no` |
+| 里程碑 / Milestones | `milestones`：启用 / on → `true`，不启用 / off → `false` |
+| 测试 / Tests | `test.kind`：不启用 / off → `none`，单元测试 / unit → `unit`，E2E → `e2e`，单元测试 + E2E / unit + E2E → `unit+e2e` |
+| 单元测试 / Unit tests：位置、增量、全量 | `test.unit_location`、`test.unit_cmd`、`test.unit_full_cmd` |
+| E2E：位置、工具、执行 | `test.e2e_location`、`test.e2e_tool`、`test.e2e_cmd` |
+| 不写测试的目录 / Directories without tests | `test.exclude` |
+| 开发检查 / Developer checks | `check.lint`、`check.type`、`check.build` |
+| 日志 / Logs：粒度、时区 | `log.granularity`：每步一篇 / per step → `step`，同类合并 / merged → `merge`；`log.timezone` |
+| Git：提交方式、提交规范 | `git.commit`：自行提交 / auto commit → `auto`，不提交 / no commit → `manual`；`git.convention` |
+| 注释规范 / Comments | `comments`：不约定 / none → `none`，JSDoc → `jsdoc`，其他照写路径 |
+| 编码规范 / Coding standards | `project.coding_rules` |
+| 协议细则 / Protocol docs | `agents_dir` |
+
+2.0 新增、需要和用户确认的配置项：`relay`（默认 `ask`）、`test.dev_self_check`（默认 `true`）、`shims`、`vendor`。
+
+需要告诉用户的 2.0 行为变化：
+
+- 「一步」有了定义：一次用户请求或一次角色交接，以先到者为准。
+- 日志和工作内容放进同一个提交；日志不再记录 commit 哈希，也不再单独提交日志。
+- 有测试角色且启用单元测试时，开发现在可以执行自己写的单元测试做自检，除非 `test.dev_self_check` 设为 `false`。
+- AI 用 `date` 取时间，不再估计；新建日志前先找同主题的已有日志。
+- 生成的文件带内容哈希，手改会被发现，不会被直接覆盖。

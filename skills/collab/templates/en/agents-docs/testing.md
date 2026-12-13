@@ -7,7 +7,7 @@
 | --- | --- |
 <!-- @if test.unit -->
 | Write unit tests | <!-- @if role.develop -->Developer<!-- @else -->Tester<!-- @end --> |
-| Run unit tests | <!-- @if role.test -->Tester<!-- @else -->Developer<!-- @end --> |
+| Run unit tests | <!-- @if role.test -->Tester<!-- @if test.self_check --> (the Developer may self-check)<!-- @end --><!-- @else -->Developer<!-- @end --> |
 <!-- @end -->
 <!-- @if test.e2e -->
 | Write and run E2E tests | <!-- @if role.test -->Tester<!-- @else -->Developer<!-- @end --> |
@@ -16,15 +16,18 @@
 | Test cases, test reports, defect logging | Tester |
 <!-- @end -->
 
-<!-- @if role.develop && role.test -->
+<!-- @if role.develop && role.test && !test.self_check -->
 The Developer **does not run any tests**, including the unit tests they wrote; the Developer only runs lint, type checks, and builds.
+<!-- @end -->
+<!-- @if test.self_check -->
+The Developer may run the unit tests they wrote or changed with the incremental command as a self-check, recording the results under "Self-check results" in the developer log, not in the test report. Formal runs, reports, and re-tests belong to the Tester. The Developer never runs the full suite<!-- @if test.e2e --> or E2E tests<!-- @end -->.
 <!-- @end -->
 
 ## Incremental only
 
 - Scope: the files changed, plus their direct callers.
 <!-- @if role.test -->
-- The changed files and the commits under test come from "Changed files" and the commit hashes in the developer log.
+- The changed files come from "Changed files" in the developer log; record the version under test as `git rev-parse --short HEAD` at the time of the run.
 <!-- @end -->
 - Never run the full suite unless the user explicitly asks.
 <!-- @if has.exclude -->

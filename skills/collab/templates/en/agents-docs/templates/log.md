@@ -17,7 +17,6 @@ One log per step. File name `YYYY-MM-DD-HHmm-<author>-<topic>.md`.
 - Milestone: <nn-topic> (write "none" if there is none)
 <!-- @end -->
 - Related: <issue / task number; delete this line if none>
-- Commits: <short commit hashes, comma-separated>
 
 ## Process
 
@@ -27,6 +26,10 @@ One log per step. File name `YYYY-MM-DD-HHmm-<author>-<topic>.md`.
 
 ## Check results
 <!-- @end -->
+<!-- @if test.self_check -->
+
+## Self-check results
+<!-- @end -->
 <!-- @if !role.test && test.any -->
 
 ## Test results
@@ -34,7 +37,7 @@ One log per step. File name `YYYY-MM-DD-HHmm-<author>-<topic>.md`.
 ```
 <!-- @end -->
 <!-- @if log.merge -->
-Merged. File name `YYYY-MM-DD-<author>-<topic>.md`. Write the header once, append a section per step, and never edit earlier sections.
+Merged. File name `YYYY-MM-DD-<author>-<topic>.md`. Write the header once, append a section per step, and never edit earlier sections. Before appending, look for an existing log by `<topic>`.
 
 ```markdown
 # <topic>
@@ -52,7 +55,6 @@ Merged. File name `YYYY-MM-DD-<author>-<topic>.md`. Write the header once, appen
 ## YYYY-MM-DD HH:mm <step summary>
 
 - Branch: <git branch --show-current>
-- Commits: <short commit hashes, comma-separated>
 
 ### Process
 
@@ -62,6 +64,10 @@ Merged. File name `YYYY-MM-DD-<author>-<topic>.md`. Write the header once, appen
 
 ### Check results
 <!-- @end -->
+<!-- @if test.self_check -->
+
+### Self-check results
+<!-- @end -->
 <!-- @if !role.test && test.any -->
 
 ### Test results
@@ -69,7 +75,10 @@ Merged. File name `YYYY-MM-DD-<author>-<topic>.md`. Write the header once, appen
 ```
 <!-- @end -->
 
-- "Commits" lists the hashes of the step's work; the log itself is committed afterwards and its own hash is not recorded.
+- Get the time with `TZ={{log.timezone}} date '+%Y-%m-%d %H:%M'`.
+<!-- @if git.commit -->
+- The log is in the same commit as the step's work and records no commit hashes; find them with `git log --oneline -- <log file>` when needed.
+<!-- @end -->
 <!-- @if role.develop -->
 - "Changed files" lists the files changed in the step; the downstream role uses it as the incremental scope.
 <!-- @end -->

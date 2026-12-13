@@ -1,115 +1,79 @@
 #!/usr/bin/env python3
-"""Maintainer check for the project-role templates. Not used during installation.
+"""Maintainer check for the collab templates and renderer. Not used during installation.
 
 1. The zh-CN and en template sets have matching files, identical @if/@else/@end
    sequences, and the same placeholders.
-2. Every condition and placeholder used in the templates is documented in both
-   generate references (or the options references).
-3. A reference renderer generates output for several fixture configs into a
-   temporary directory, then checks it against the self-check in generate.md:
-   no leftovers, size limits, links resolve, a single language, no traces of
-   unselected roles.
+2. Every condition, placeholder, option, and file name mapping is documented in the
+   references, and the protocol version matches collab.py.
+3. Fixture configs are rendered with collab.py into temporary projects and checked:
+   self-check, a single language, no traces of unselected roles, config round trip.
+4. Scenarios run the collab.py commands end to end: idempotent regeneration, hand-edit
+   conflicts, pruning, shims, vendoring, an existing AGENTS.md, a project-role upgrade,
+   and the downgrade guard.
 
 Usage: python3 scripts/verify.py [--keep DIR]
 """
 import argparse
+import contextlib
 import difflib
+import io
 import pathlib
 import re
 import shutil
 import sys
 import tempfile
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-TPL = ROOT / 'templates'
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import collab  # noqa: E402
+
+ROOT = collab.ROOT
+TPL = collab.TPL
 REF = ROOT / 'references'
 VERSION_RE = re.compile(r'\*\*(\d+\.\d+\.\d+)\*\*')
 
-# zh-CN template -> en template, and the condition under which it is generated.
-PAIRS = {
-    'AGENTS.template.md': ('AGENTS.template.md', 'True'),
-    'agents-docs/角色与分工.md': ('agents-docs/roles.md', 'True'),
-    'agents-docs/文档结构.md': ('agents-docs/doc-structure.md', 'True'),
-    'agents-docs/工作流程.md': ('agents-docs/workflow.md', 'True'),
-    'agents-docs/日志与提交.md': ('agents-docs/logs-and-commits.md', 'True'),
-    'agents-docs/里程碑.md': ('agents-docs/milestones.md', 'milestones'),
-    'agents-docs/测试.md': ('agents-docs/testing.md', 'test.any || role.test'),
-    'agents-docs/注释.md': ('agents-docs/comments.md', 'comments.jsdoc'),
-    'agents-docs/templates/日志模板.md': ('agents-docs/templates/log.md', 'True'),
-    'agents-docs/templates/README模板.md': ('agents-docs/templates/readme.md', 'True'),
-    'agents-docs/templates/里程碑README模板.md': ('agents-docs/templates/milestone-readme.md', 'milestones'),
-    'agents-docs/templates/测试报告模板.md': ('agents-docs/templates/test-report.md', 'role.test'),
+BASE = {
+    'project.name': 'demo', 'project.summary': 'demo project', 'project.stack': 'TypeScript',
+    'log.timezone': 'Asia/Shanghai',
 }
-# Placeholders that exist in only one template set on purpose.
-ONLY_ZH = {'lang.filename'}
-
-MARK = re.compile(r'<!-- @(if [^>]*?|else|end) -->')
-PH = re.compile(r'\{\{([^}]+)\}\}')
-ATOM = re.compile(r'\b[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*')
-
-ROLES = ['product', 'design', 'develop', 'test']
-NAMES = {
-    'zh-CN': {'product': '产品', 'design': '设计', 'develop': '开发', 'test': '测试'},
-    'en': {'product': 'PM', 'design': 'Designer', 'develop': 'Developer', 'test': 'Tester'},
-}
-# en / zh-CN spellings -> canonical values (see "zh-CN / en values" in options.md).
-CANON = {
-    '项目级': 'project', '模块级': 'module', '两者': 'both',
-    '启用': 'on', '不启用': 'off',
-    '单元测试': 'unit', '单元测试 + E2E': 'unit + E2E', 'unit + e2e': 'unit + E2E', 'e2e': 'E2E',
-    '每步一篇': 'per step', '同类合并': 'merged',
-    '自行提交': 'auto commit', '不提交': 'no commit',
-    '不约定': 'none', '无': 'none', '中文': 'Chinese', '英文': 'English',
-}
-
 FIXTURES = {
-    'zh-default': dict(locale='zh-CN', roles='product design develop test', **{
-        'lang.comm': '简体中文', 'lang.doc': '简体中文', 'lang.filename': '中文',
-        'doc.scope': '项目级', 'milestones': '启用', 'test.kind': '单元测试',
-        'test.unit_location': '与源码同目录 `*.test.ts`', 'test.unit_cmd': 'pnpm vitest related --run',
-        'test.unit_full_cmd': 'pnpm test', 'test.exclude': '无',
-        'check.lint': 'pnpm eslint', 'check.type': 'pnpm tsc --noEmit', 'check.build': 'pnpm build',
-        'log.granularity': '同类合并', 'git.commit': '自行提交', 'comments': '不约定', 'project.coding_rules': '无'}),
-    'en-lean': dict(locale='en', roles='develop test', **{
-        'lang.comm': 'English', 'lang.doc': 'English',
-        'doc.scope': 'module', 'milestones': 'off', 'test.kind': 'unit + E2E',
+    'zh-default': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'roles': list(collab.ROLES), 'milestones': True,
+        'test.kind': 'unit', 'test.unit_location': '与源码同目录 `*.test.ts`',
+        'test.unit_cmd': 'pnpm vitest related --run', 'test.unit_full_cmd': 'pnpm test',
+        'check.lint': 'pnpm eslint', 'check.type': 'pnpm tsc --noEmit', 'check.build': 'pnpm build'},
+    'zh-devtest': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'roles': ['develop', 'test'], 'milestones': False,
+        'relay': 'auto', 'test.kind': 'unit', 'test.unit_location': '`tests/*.test.ts`',
+        'test.unit_cmd': 'pnpm vitest related --run', 'check.lint': 'pnpm eslint', 'log.granularity': 'step'},
+    'zh-edge': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'lang.filename': 'en', 'roles': ['develop'],
+        'doc.scope': 'both', 'doc.module_map': ['packages/ui | 组件库 | yes', 'packages/core | 逻辑 | no'],
+        'milestones': True, 'test.kind': 'none', 'git.commit': 'manual'},
+    'zh-nocmd': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'roles': ['product', 'design', 'develop'],
+        'test.kind': 'unit+e2e', 'test.unit_location': '`tests/unit/*.test.js`',
+        'test.e2e_location': '`tests/e2e/*.spec.js`', 'test.e2e_tool': 'Playwright'},
+    'en-lean': {
+        'lang.comm': 'English', 'lang.doc': 'en', 'roles': ['develop', 'test'], 'doc.scope': 'module',
+        'doc.module_map': ['packages/* | package | yes'], 'milestones': False, 'test.kind': 'unit+e2e',
         'test.unit_location': '`__tests__/*.test.tsx` in the module', 'test.unit_cmd': 'pnpm vitest related --run',
         'test.unit_full_cmd': 'pnpm test', 'test.e2e_location': '`e2e/*.spec.ts`',
         'test.e2e_tool': 'Playwright against Storybook', 'test.e2e_cmd': 'pnpm e2e', 'test.exclude': 'stories/',
         'check.lint': 'pnpm eslint', 'check.type': 'pnpm tsc --noEmit', 'check.build': 'pnpm build',
-        'log.granularity': 'per step', 'git.commit': 'auto commit', 'comments': 'JSDoc',
-        'project.coding_rules': 'CONTRIBUTING.md'}),
-    'zh-edge': dict(locale='zh-CN', roles='develop', **{
-        'lang.comm': '简体中文', 'lang.doc': '简体中文', 'lang.filename': '英文',
-        'doc.scope': '两者', 'milestones': '启用', 'test.kind': '不启用',
-        'check.lint': '无', 'check.type': '无', 'check.build': '无',
-        'log.granularity': '同类合并', 'git.commit': '不提交', 'comments': '不约定', 'project.coding_rules': '无'}),
-    'zh-nocmd': dict(locale='zh-CN', roles='product design develop', **{
-        'lang.comm': '简体中文', 'lang.doc': '简体中文', 'lang.filename': '中文',
-        'doc.scope': '项目级', 'milestones': '启用', 'test.kind': '单元测试 + E2E',
-        'test.unit_location': '`tests/unit/*.test.js`', 'test.unit_cmd': '无', 'test.unit_full_cmd': '无',
-        'test.e2e_location': '`tests/e2e/*.spec.js`', 'test.e2e_tool': 'Playwright', 'test.e2e_cmd': '无',
-        'test.exclude': '无', 'check.lint': '无', 'check.type': '无', 'check.build': '无',
-        'log.granularity': '同类合并', 'git.commit': '自行提交', 'comments': '不约定', 'project.coding_rules': '无'}),
-    'en-docs-only': dict(locale='en', roles='product test', **{
-        'lang.comm': 'English', 'lang.doc': 'English',
-        'doc.scope': 'project', 'milestones': 'off', 'test.kind': 'off',
-        'log.granularity': 'merged', 'git.commit': 'auto commit', 'comments': 'none', 'project.coding_rules': 'none'}),
-    'en-full': dict(locale='en', roles='product design develop test', **{
-        'lang.comm': 'Simplified Chinese', 'lang.doc': 'English',
-        'doc.scope': 'both', 'milestones': 'on', 'test.kind': 'unit + E2E',
-        'test.unit_location': 'next to the source, `*.test.ts`', 'test.unit_cmd': 'npm test --',
-        'test.unit_full_cmd': 'npm test', 'test.e2e_location': '`e2e/*.spec.ts`', 'test.e2e_tool': 'Playwright',
-        'test.e2e_cmd': 'npm run e2e', 'test.exclude': 'playground/',
-        'check.lint': 'npm run lint', 'check.type': 'npm run typecheck', 'check.build': 'none',
-        'log.granularity': 'merged', 'git.commit': 'auto commit', 'comments': 'docs/comments.md',
-        'project.coding_rules': '.cursor/rules/'}),
-}
-COMMON = {
-    'project.name': 'demo', 'project.summary': 'demo project', 'project.stack': 'TypeScript',
-    'doc.root': 'docs/', 'doc.module_dir': '__docs__', 'log.timezone': 'Asia/Shanghai',
-    'git.convention': 'Conventional Commits', 'agents_dir': 'docs/agents/',
-    'doc.module_map': '| Kind | Directory | UI |\n  | --- | --- | --- |\n  | Package | `packages/*` | yes |',
+        'log.granularity': 'step', 'comments': 'jsdoc', 'project.coding_rules': 'CONTRIBUTING.md',
+        'shims': ['CLAUDE.md']},
+    'en-docs-only': {
+        'lang.comm': 'English', 'lang.doc': 'en', 'roles': ['product', 'test'], 'milestones': False,
+        'test.kind': 'none'},
+    'en-full': {
+        'lang.comm': 'Simplified Chinese', 'lang.doc': 'en', 'roles': list(collab.ROLES), 'relay': 'auto',
+        'doc.scope': 'both', 'doc.module_map': ['packages/* | package | yes'], 'test.kind': 'unit+e2e',
+        'test.dev_self_check': False, 'test.unit_location': 'next to the source, `*.test.ts`',
+        'test.unit_cmd': 'npm test --', 'test.unit_full_cmd': 'npm test', 'test.e2e_location': '`e2e/*.spec.ts`',
+        'test.e2e_tool': 'Playwright', 'test.e2e_cmd': 'npm run e2e', 'test.exclude': 'playground/',
+        'check.lint': 'npm run lint', 'check.type': 'npm run typecheck', 'comments': 'docs/comments.md',
+        'project.coding_rules': '.cursor/rules/', 'git.convention': 'Conventional Commits (`<type>: <description>`)'},
 }
 
 errors = []
@@ -121,228 +85,264 @@ def fail(msg):
 
 
 def markers(text):
-    return [m.group(1).strip() for m in MARK.finditer(text)]
+    return [m.group(1).strip() for m in collab.MARK.finditer(text)]
 
 
 def placeholders(text):
-    return {k for k in PH.findall(text) if not k.startswith('link.')}
+    return {k for k in collab.PH.findall(text) if not k.startswith('link.')}
+
+
+def run(*argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = collab.main([str(a) for a in argv])
+    return code, out.getvalue()
+
+
+def config_text(fx, locale='en'):
+    cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in collab.DEFAULTS.items()}
+    cfg.update(BASE)
+    cfg.update(fx)
+    return '\n'.join(f'{k}: {collab.yaml_value(k, v)}'.rstrip() for k, v in cfg.items()) + '\n'
 
 
 def check_parity():
     print('[1] template parity')
-    for loc, files in (('zh-CN', set(PAIRS)), ('en', {e for e, _ in PAIRS.values()})):
-        actual = {str(p.relative_to(TPL / loc)) for p in (TPL / loc).rglob('*.md')}
+    zh_files = {z for z, _, _ in collab.OUTPUTS}
+    en_files = {e for _, e, _ in collab.OUTPUTS}
+    for loc, files in (('zh-CN', zh_files), ('en', en_files)):
+        actual = {p.relative_to(TPL / loc).as_posix() for p in (TPL / loc).rglob('*.md')}
         for f in sorted(actual - files):
             fail(f'{loc}: unexpected template {f}')
         for f in sorted(files - actual):
             fail(f'{loc}: missing template {f}')
-    for zh, (en, _) in PAIRS.items():
-        a, b = (TPL / 'zh-CN' / zh), (TPL / 'en' / en)
+    for zh, en, _ in collab.OUTPUTS:
+        a, b = TPL / 'zh-CN' / zh, TPL / 'en' / en
         if not (a.exists() and b.exists()):
             continue
-        ta, tb = a.read_text(), b.read_text()
+        ta, tb = a.read_text(encoding='utf-8'), b.read_text(encoding='utf-8')
         ma, mb = markers(ta), markers(tb)
         if ma != mb:
             diff = '\n      '.join(difflib.unified_diff(ma, mb, 'zh-CN', 'en', lineterm='', n=1))
             fail(f'markers differ: {zh} vs {en}\n      {diff}')
-        pa, pb = placeholders(ta) - ONLY_ZH, placeholders(tb)
+        pa, pb = placeholders(ta), placeholders(tb)
         if pa != pb:
             fail(f'placeholders differ: {zh} vs {en}: zh-only {sorted(pa - pb)}, en-only {sorted(pb - pa)}')
+    for loc in ('zh-CN', 'en'):
+        t = (TPL / loc / 'AGENTS.template.md').read_text(encoding='utf-8')
+        keys = {k[2:] for k in collab.PH.findall(t) if k.startswith('y:')}
+        if keys != set(collab.DEFAULTS):
+            fail(f'{loc} config block keys differ from DEFAULTS: missing {sorted(set(collab.DEFAULTS) - keys)}, '
+                 f'unknown {sorted(keys - set(collab.DEFAULTS))}')
+        block = collab.CFG_RE.search(t).group(2)
+        if collab.MARK.search(block):
+            fail(f'{loc}: the config block must not contain conditional blocks')
     print('  done')
 
 
 def check_documented():
-    print('[2] conditions and placeholders are documented')
-    gen = {loc: (REF / name).read_text() for loc, name in (('en', 'generate.md'), ('zh-CN', 'generate.zh-CN.md'))}
-    opt = {loc: (REF / name).read_text() for loc, name in (('en', 'options.md'), ('zh-CN', 'options.zh-CN.md'))}
+    print('[2] references')
+    gen = {loc: (REF / n).read_text(encoding='utf-8') for loc, n in (('en', 'generate.md'), ('zh-CN', 'generate.zh-CN.md'))}
+    opt = {loc: (REF / n).read_text(encoding='utf-8') for loc, n in (('en', 'options.md'), ('zh-CN', 'options.zh-CN.md'))}
     atoms, keys = set(), set()
     for p in TPL.rglob('*.md'):
-        t = p.read_text()
+        t = p.read_text(encoding='utf-8')
         for m in markers(t):
             if m.startswith('if '):
-                atoms |= set(ATOM.findall(m[3:]))
-        keys |= placeholders(t)
+                atoms |= set(collab.ATOM.findall(m[3:]))
+        keys |= {k for k in placeholders(t) if not k.startswith('y:')}
     for loc in gen:
-        for a in sorted(atoms):
+        for a in sorted(atoms - {'true'}):
             if f'`{a}`' not in gen[loc]:
                 fail(f'condition `{a}` is not documented in {loc} generate')
         for k in sorted(keys):
             if f'{{{{{k}}}}}' not in gen[loc] and f'`{k}`' not in opt[loc]:
                 fail(f'placeholder {{{{{k}}}}} is not documented in {loc} generate/options')
-    versions = {loc: VERSION_RE.search(t).group(1) for loc, t in gen.items()}
-    if len(set(versions.values())) != 1:
-        fail(f'protocol versions differ: {versions}')
+        heading = '## All options' if loc == 'en' else '## 全部配置项'
+        table = opt[loc].split(heading, 1)[1].split('\n## ', 1)[0]
+        documented = set(re.findall(r'^\| `([a-z0-9_.]+)` \|', table, re.M))
+        for k in sorted(set(collab.DEFAULTS) - documented):
+            fail(f'option `{k}` is missing from the {loc} options table')
+        for k in sorted(documented - set(collab.DEFAULTS)):
+            fail(f'option `{k}` in the {loc} options table is unknown to collab.py')
+        m = VERSION_RE.search(gen[loc])
+        if not m or m.group(1) != collab.VERSION:
+            fail(f'{loc} generate says protocol {m and m.group(1)}, collab.py says {collab.VERSION}')
+    section = gen['zh-CN'].split('## 五、文件名映射', 1)[1].split('\n## ', 1)[0]
+    rows = dict(re.findall(r'^\| (\S+\.md) \| (\S+\.md) \|$', section, re.M))
+    if rows != collab.FILENAME_MAP:
+        fail('the file name mapping in generate.zh-CN.md differs from FILENAME_MAP in collab.py')
     print('  done')
-    return versions['en']
 
 
-def filename_map():
-    text = (REF / 'generate.zh-CN.md').read_text()
-    section = text.split('## 五、文件名映射', 1)[1].split('\n## ', 1)[0]
-    rows = re.findall(r'^\| (\S+\.md) \| (\S+\.md) \|$', section, re.M)
-    return dict(rows)
-
-
-def build(fx, version):
-    loc = fx['locale']
-    zh = loc == 'zh-CN'
-    cfg = {**COMMON, **fx}
-    canon = {k: CANON.get(v, v) for k, v in cfg.items() if isinstance(v, str)}
-    roles = [r for r in ROLES if r in fx['roles'].split()]
-    name = NAMES[loc]
-    none = '无' if zh else 'none'
-    is_set = lambda k: canon.get(k, 'none') != 'none'
-    scope, kind = canon['doc.scope'], canon['test.kind']
-    c = {f'role.{r}': r in roles for r in ROLES}
-    c.update({
-        'scope.project': scope == 'project', 'scope.module': scope == 'module', 'scope.both': scope == 'both',
-        'has.module': scope != 'project', 'milestones': canon['milestones'] == 'on',
-        'test.unit': kind in ('unit', 'unit + E2E'), 'test.e2e': kind in ('E2E', 'unit + E2E'), 'test.any': kind != 'off',
-        'log.step': canon['log.granularity'] == 'per step', 'log.merge': canon['log.granularity'] == 'merged',
-        'git.commit': canon['git.commit'] == 'auto commit',
-        'comments.jsdoc': canon['comments'] == 'JSDoc', 'comments.file': canon['comments'] not in ('JSDoc', 'none'),
-        'filename.en': (not zh) or canon.get('lang.filename') == 'English',
-        'has.coding_rules': is_set('project.coding_rules'), 'has.exclude': is_set('test.exclude'),
-        'has.checks': any(is_set(k) for k in ('check.lint', 'check.type', 'check.build')),
-        'has.unit_cmd': is_set('test.unit_cmd'), 'has.e2e_cmd': is_set('test.e2e_cmd'),
-    })
-    sep, isep = ('、', '；') if zh else (', ', '; ')
-    infer = ({'product': '写需求 → 产品', 'design': '出视觉稿 → 设计', 'develop': '改代码、写单测 → 开发',
-              'test': '执行测试、写 E2E、出报告 → 测试'} if zh else
-             {'product': 'writing requirements → PM', 'design': 'producing mockups → Designer',
-              'develop': 'changing code or writing unit tests → Developer',
-              'test': 'running tests, writing E2E or test reports → Tester'})
-    nobody = '用户' if zh else 'the user'
-    nxt = {r: (name[roles[i + 1]] if zh else 'the ' + name[roles[i + 1]]) if i + 1 < len(roles) else nobody
-           for i, r in enumerate(roles)}
-    v = {k: cfg[k] for k in cfg if isinstance(cfg[k], str)}
-    for k in ('test.unit_cmd', 'test.unit_full_cmd', 'test.e2e_cmd', 'check.lint', 'check.type', 'check.build',
-              'test.exclude', 'project.coding_rules'):
-        v.setdefault(k, none)
-    mod = '<模块>' if zh else '<module>'
-    root, mdir = cfg['doc.root'], cfg['doc.module_dir']
-    v.update({
-        'version': version, 'roles': sep.join(name[r] for r in roles),
-        'roles.list': sep.join(name[r] for r in roles), 'roles.chain': ' → '.join(name[r] for r in roles),
-        'roles.infer': isep.join(infer[r] for r in roles),
-        'next.product': nxt.get('product', nobody), 'next.design': nxt.get('design', nobody),
-        'next.develop': nxt.get('develop', nobody),
-        'owner.readme': name['develop'] if 'develop' in roles else name[roles[0]],
-        'roles.dirs': sep.join((f'`{r}`（{name[r]}）' if zh else f'`{r}` ({name[r]})') for r in roles),
-        'doc.base': (f'`{root}`' if scope == 'project' else f'`{mod}/{mdir}/`' if scope == 'module' else
-                     (f'`{root}`（项目层）或 `{mod}/{mdir}/`（模块层）' if zh else
-                      f'`{root}` (project level) or `{mod}/{mdir}/` (module level)')),
-    })
-    return c, v, roles, none
-
-
-def evaluate(expr, c):
-    def atom(m):
-        key = m.group(0)
-        if key not in c:
-            raise KeyError(f'unknown condition {key}')
-        return f' {c[key]} '
-    py = ATOM.sub(atom, expr).replace('&&', ' and ').replace('||', ' or ').replace('!', ' not ')
-    return eval(py, {'__builtins__': {}}, {})
-
-
-def render(text, c, v, none, link_prefix):
-    text = re.sub(r'^[ \t]*<!-- #.*?-->[ \t]*\n', '', text, flags=re.M)
-    text = re.sub(r'^[ \t]*(<!-- @(?:if [^>]*?|else|end) -->)[ \t]*\n', r'\1', text, flags=re.M)
-    out, stack, pos = [], [], 0
-    for m in MARK.finditer(text):
-        if all(stack):
-            out.append(text[pos:m.start()])
-        tok = m.group(1).strip()
-        if tok.startswith('if '):
-            stack.append(evaluate(tok[3:], c))
-        elif tok == 'else':
-            stack[-1] = not stack[-1]
-        else:
-            if not stack:
-                raise ValueError('unbalanced @end')
-            stack.pop()
-        pos = m.end()
-    if stack:
-        raise ValueError('unbalanced @if')
-    out.append(text[pos:])
-    s = ''.join(out)
-    s = PH.sub(lambda m: (link_prefix + m.group(1)[5:] + '.md') if m.group(1).startswith('link.')
-               else v.get(m.group(1), m.group(0)), s)
-    empty = f'`{none}`'
-    if '<!-- project-role:config BEGIN' in s:
-        head, tail = s.split('<!-- project-role:config BEGIN', 1)
-        head = '\n'.join(l for l in head.split('\n') if empty not in l)
-        s = head + '<!-- project-role:config BEGIN' + tail.replace(empty, none)
-    else:
-        s = '\n'.join(l for l in s.split('\n') if empty not in l)
-    s = re.sub(r'\n{3,}', '\n\n', s)
-    lines, n, code = s.split('\n'), 0, False
-    for i, l in enumerate(lines):
-        if l.startswith('```'):
-            code = not code
-        m = re.match(r'^(\d+)\. ', l)
-        if not code and m:
-            n += 1
-            lines[i] = f'{n}. ' + l[m.end():]
-        elif not code and l.strip() and not l.startswith('   '):
-            n = 0
-    return '\n'.join(lines)
-
-
-def generate(fx_name, fx, out, version):
-    c, v, roles, none = build(fx, version)
-    loc = fx['locale']
-    zh = loc == 'zh-CN'
-    rename = filename_map() if zh and c['filename.en'] else {}
-    rename = dict(sorted(rename.items(), key=lambda kv: -len(kv[0])))
-    header = (f'<!-- 由 project-role {version} 生成。要改规则，请改 AGENTS.md 的「协作配置」后让 AI 重新生成，不要手改本文件。 -->'
-              if zh else
-              f'<!-- Generated by project-role {version}. To change the rules, edit "Collaboration config" in AGENTS.md and ask the AI to regenerate. Do not edit this file by hand. -->')
-    agents_dir = v['agents_dir']
-    for zh_name, (en_name, cond) in PAIRS.items():
-        if not evaluate(cond, c):
-            continue
-        src = zh_name if zh else en_name
-        is_root = src == 'AGENTS.template.md'
-        s = render((TPL / loc / src).read_text(), c, v, none, agents_dir if is_root else '')
-        for a, b in rename.items():
-            s = s.replace(a, b)
-        dst = 'AGENTS.md' if is_root else agents_dir + src[len('agents-docs/'):]
-        for a, b in rename.items():
-            dst = dst.replace(a, b)
-        if not is_root:
-            s = header + '\n' + s
-        p = out / dst
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(s)
-    return roles
-
-
-def check_output(fx_name, fx, out, roles):
-    loc = fx['locale']
-    files = list(out.rglob('*.md'))
-    for f in files:
-        t = f.read_text()
-        rel = f.relative_to(out)
-        for pat in ('{{', '@if', '@else', '@end', '<!-- #'):
-            if pat in t:
-                fail(f'{fx_name}: leftover "{pat}" in {rel}')
-        limit = 8192 if rel.name == 'AGENTS.md' else 12288
-        if len(t.encode()) > limit:
-            fail(f'{fx_name}: {rel} is {len(t.encode())} bytes (limit {limit})')
-        for m in re.finditer(r'\]\(([^)#:]+\.md)\)', t):
-            if not (f.parent / m.group(1)).exists():
-                fail(f'{fx_name}: broken link {m.group(1)} in {rel}')
+def check_fixture(name, fx, out):
+    loc = 'zh-CN' if fx['lang.doc'] == 'zh-CN' else 'en'
+    cfg_file = out.parent / f'{name}.yaml'
+    cfg_file.write_text(config_text(fx), encoding='utf-8')
+    code, log = run('generate', '--project', out, '--config', cfg_file)
+    if code:
+        fail(f'{name}: generate exited {code}\n{log}')
+        return
+    files = {p.relative_to(out).as_posix(): p.read_text(encoding='utf-8') for p in out.rglob('*.md')}
+    roles = fx['roles']
+    for rel, t in files.items():
         if loc == 'en' and re.search(r'[\u4e00-\u9fff]', t):
-            fail(f'{fx_name}: Chinese text in English output {rel}')
-        for r in set(ROLES) - set(roles):
-            n = NAMES[loc][r]
+            fail(f'{name}: Chinese text in English output {rel}')
+        for r in set(collab.ROLES) - set(roles):
+            n = collab.NAMES[loc][r]
             for pat in (f'| {n} |', f'← {n}', f'logs/{r}/'):
                 if pat in t:
-                    fail(f'{fx_name}: unselected role trace "{pat}" in {rel}')
-    size = (out / 'AGENTS.md').stat().st_size
-    print(f'  ok {fx_name}: {len(files)} files, AGENTS.md {size} bytes')
+                    fail(f'{name}: unselected role trace "{pat}" in {rel}')
+        for pat in ('project-role', '- 提交：', '- Commits:', '「提交」一栏', 'under "Commits"', 'separately with type'):
+            if pat in t:
+                fail(f'{name}: stale wording "{pat}" in {rel}')
+    ag = collab.Agents(files['AGENTS.md'])
+    cfg, _ = collab.load(ag.yaml())
+    cfg2, _ = collab.load(config_text(fx))
+    if cfg != cfg2:
+        diff = {k: (cfg[k], cfg2[k]) for k in cfg if cfg[k] != cfg2[k]}
+        fail(f'{name}: config does not round-trip through AGENTS.md: {diff}')
+    code, log = run('check', '--project', out)
+    if code:
+        fail(f'{name}: check after generate exited {code}\n{log}')
+    size = len(files['AGENTS.md'].encode('utf-8'))
+    print(f'  ok {name}: {len(files)} files, AGENTS.md {size} bytes')
+
+
+def scenarios(base):
+    print('[4] scenarios')
+    base.mkdir(parents=True, exist_ok=True)
+    fx = FIXTURES['zh-default']
+    cfg_file = base / 'scenario.yaml'
+    cfg_file.write_text(config_text(fx), encoding='utf-8')
+
+    def fresh(name):
+        p = base / name
+        shutil.rmtree(p, ignore_errors=True)
+        p.mkdir(parents=True)
+        return p
+
+    def expect(label, cond, log=''):
+        if not cond:
+            fail(f'{label}\n{log}')
+
+    p = fresh('s-regen')
+    run('generate', '--project', p, '--config', cfg_file)
+    code, log = run('generate', '--project', p)
+    expect('regenerate from AGENTS.md is not idempotent', code == 0 and 'update' not in log and 'create' not in log, log)
+
+    test_doc = p / 'docs/agents/测试.md'
+    test_doc.write_text(test_doc.read_text(encoding='utf-8') + '\nHAND-EDIT-MARKER\n', encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('hand-edited doc did not block generate', code == 2 and '测试.md' in log, log)
+    code, log = run('check', '--project', p)
+    expect('check did not report the hand edit', code == 1 and 'edited by hand' in log, log)
+    code, log = run('generate', '--project', p, '--force')
+    expect('--force did not overwrite', code == 0 and 'HAND-EDIT-MARKER' not in test_doc.read_text(encoding='utf-8'), log)
+
+    agents = p / 'AGENTS.md'
+    text = agents.read_text(encoding='utf-8')
+    agents.write_text(text.replace('## 硬约束', '## 硬约束\n\n- 手加的规则', 1), encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('hand-edited generated block did not block generate', code == 2 and 'AGENTS.md' in log, log)
+    run('generate', '--project', p, '--force')
+    agents.write_text(agents.read_text(encoding='utf-8') + '\n- 项目自己的约定\n', encoding='utf-8')
+    run('generate', '--project', p)
+    expect('Project notes were not preserved', '- 项目自己的约定' in agents.read_text(encoding='utf-8'))
+
+    text = agents.read_text(encoding='utf-8')
+    agents.write_text(text.replace('milestones: true', 'milestones: false'), encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('obsolete milestone docs not reported', code == 0 and 'obsolete' in log and '里程碑.md' in log, log)
+    expect('obsolete docs deleted without --prune', (p / 'docs/agents/里程碑.md').exists())
+    code, log = run('generate', '--project', p, '--prune')
+    expect('--prune did not delete obsolete docs', not (p / 'docs/agents/里程碑.md').exists(), log)
+
+    text = agents.read_text(encoding='utf-8')
+    agents.write_text(text.replace('agents_dir: docs/agents/', 'agents_dir: docs/collab/'), encoding='utf-8')
+    code, log = run('generate', '--project', p, '--prune')
+    expect('moving agents_dir did not prune the old directory',
+           code == 0 and not (p / 'docs/agents').exists() and (p / 'docs/collab/测试.md').exists(), log)
+
+    text = agents.read_text(encoding='utf-8')
+    agents.write_text(text.replace('shims:\n', 'shims: [CLAUDE.md, GEMINI.md]\n')
+                      .replace('vendor:\n', 'vendor: .agents/skills/\n'), encoding='utf-8')
+    (p / 'GEMINI.md').write_text('# my gemini rules\n', encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('CLAUDE.md shim not created', collab.is_shim(p / 'CLAUDE.md'), log)
+    expect('existing GEMINI.md was modified or not reported',
+           (p / 'GEMINI.md').read_text(encoding='utf-8') == '# my gemini rules\n' and 'GEMINI.md exists' in log, log)
+    vendored = p / '.agents/skills/collab'
+    expect('vendor copy missing or includes verify.py',
+           collab.is_collab_skill(vendored) and not (vendored / 'scripts/verify.py').exists(), log)
+    code, log = run('check', '--project', p)
+    expect('check should only report GEMINI.md', code == 1 and log.count('  - ') == 1 and 'GEMINI.md' in log, log)
+    text = agents.read_text(encoding='utf-8')
+    agents.write_text(text.replace('shims: [CLAUDE.md, GEMINI.md]', 'shims:'), encoding='utf-8')
+    code, log = run('generate', '--project', p, '--prune')
+    expect('shim not pruned', not (p / 'CLAUDE.md').exists() and (p / 'GEMINI.md').exists(), log)
+
+    p = fresh('s-existing')
+    (p / 'AGENTS.md').write_text('# Old rules\n\n- keep me\n', encoding='utf-8')
+    code, log = run('generate', '--project', p, '--config', cfg_file)
+    expect('existing AGENTS.md without markers did not require --existing', code == 1 and '--existing' in log, log)
+    code, log = run('generate', '--project', p, '--config', cfg_file, '--existing', 'merge')
+    t = (p / 'AGENTS.md').read_text(encoding='utf-8')
+    expect('merge lost the old content', code == 0 and t.index('## 项目补充') < t.index('- keep me'), log)
+
+    p = fresh('s-legacy')
+    (p / 'docs/agents').mkdir(parents=True)
+    (p / 'AGENTS.md').write_text(
+        '<!-- project-role:generated 1.1.0 BEGIN：x -->\n# AGENTS.md\n[x](docs/agents/角色与分工.md)\n'
+        '<!-- project-role:generated END -->\n\n<!-- project-role:config BEGIN lang=zh-CN：x -->\n'
+        '## 协作配置\n\n- 协议版本：1.1.0\n<!-- project-role:config END -->\n\n## 项目补充\n\n- legacy note\n',
+        encoding='utf-8')
+    (p / 'docs/agents/角色与分工.md').write_text('<!-- 由 project-role 1.1.0 生成。x -->\n# old\n', encoding='utf-8')
+    (p / 'docs/agents/注释.md').write_text('<!-- 由 project-role 1.1.0 生成。x -->\n# old\n', encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('legacy config without --config was not refused', code == 1 and 'project-role' in log, log)
+    code, log = run('generate', '--project', p, '--config', cfg_file, '--prune')
+    t = (p / 'AGENTS.md').read_text(encoding='utf-8')
+    expect('legacy upgrade failed', code == 0 and 'project-role' not in t and '- legacy note' in t
+           and not (p / 'docs/agents/注释.md').exists(), log)
+
+    p = fresh('s-downgrade')
+    run('generate', '--project', p, '--config', cfg_file)
+    agents = p / 'AGENTS.md'
+    agents.write_text(agents.read_text(encoding='utf-8').replace(f'collab:generated {collab.VERSION}',
+                                                                 'collab:generated 99.0.0'), encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('downgrade was not refused', code == 3, log)
+    code, log = run('generate', '--project', p, '--config',
+                    _write(base / 'newer.yaml', config_text(fx).replace(f'version: {collab.VERSION}', 'version: 99.0.0')))
+    expect('newer config version was not refused', code == 3, log)
+
+    p = fresh('s-other-lang')
+    other = dict(FIXTURES['en-docs-only'], **{'lang.doc': 'Japanese', 'lang.comm': 'Japanese'})
+    code, log = run('generate', '--project', p, '--config', _write(base / 'ja.yaml', config_text(other)))
+    expect('other language did not ask for translation and stamp', code == 0 and 'stamp' in log, log)
+    roles = p / 'docs/agents/roles.md'
+    roles.write_text(roles.read_text(encoding='utf-8').replace('# Roles', '# 役割'), encoding='utf-8')
+    code, log = run('check', '--project', p)
+    expect('translated file not flagged before stamp', code == 1 and 'edited by hand' in log, log)
+    run('stamp', '--project', p)
+    code, log = run('check', '--project', p)
+    expect('check after stamp is not clean', code == 0, log)
+
+    code, log = run('generate', '--project', fresh('s-invalid'), '--config',
+                    _write(base / 'bad.yaml', config_text(dict(fx, roles=['boss'], **{'test.kind': 'sometimes'}))))
+    expect('invalid config was not rejected with every error', code == 1 and 'boss' in log and 'sometimes' in log, log)
+
+    code, log = run('draft', '--preset', 'solo', '--lang', 'en', '--set', 'project.name=x')
+    draft = collab.parse_yaml(log.split('\n', 1)[1])
+    expect('draft is not a parseable solo config', code == 0 and draft.get('roles') == ['develop']
+           and draft.get('project.name') == 'x', log)
+    print('  done')
+
+
+def _write(p, text):
+    p.write_text(text, encoding='utf-8')
+    return p
 
 
 def main():
@@ -350,19 +350,17 @@ def main():
     ap.add_argument('--keep', help='write generated output to this directory and keep it')
     args = ap.parse_args()
     check_parity()
-    version = check_documented()
+    check_documented()
     print('[3] render fixtures')
-    base = pathlib.Path(args.keep) if args.keep else pathlib.Path(tempfile.mkdtemp(prefix='project-role-'))
+    base = pathlib.Path(args.keep) if args.keep else pathlib.Path(tempfile.mkdtemp(prefix='collab-'))
+    base.mkdir(parents=True, exist_ok=True)
     try:
         for name, fx in FIXTURES.items():
             out = base / name
             shutil.rmtree(out, ignore_errors=True)
-            try:
-                roles = generate(name, fx, out, version)
-            except (KeyError, ValueError) as e:
-                fail(f'{name}: render error: {e}')
-                continue
-            check_output(name, fx, out, roles)
+            out.mkdir()
+            check_fixture(name, fx, out)
+        scenarios(base / 'scenarios')
     finally:
         if not args.keep:
             shutil.rmtree(base, ignore_errors=True)

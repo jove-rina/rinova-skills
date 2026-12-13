@@ -2,21 +2,23 @@
 
 > English: [generate.md](generate.md)。两份内容等价，修改时同步。
 
-本文说明怎样把「协作配置」变成目标项目里的 AGENTS.md 和协议细则。原则是**按配置裁剪**：只生成选中的角色和选项对应的内容，生成结果里不保留任何条件判断，AI 读到的每一条都对本项目生效。
+本文件说明「协作配置」如何变成目标项目的 AGENTS.md 和协议细则。原则是**按配置裁剪**：只生成选中的角色和配置项需要的内容，产物里不留条件判断，AI 读到的每一行都适用于本项目。
 
-协议版本：**1.1.0**
+`scripts/collab.py` 实现了这些规则；只要有 Python 3.8+ 就用它。本文件是它的规格说明，也是没有 Python 时手工生成的步骤。
+
+协议版本：**2.0.0**
 
 ## 一、选用哪套模板
 
-内置两套模板，文件一一对应，条件块结构完全一致，只有文字不同：`templates/zh-CN/` 和 `templates/en/`。
+内置两套模板 `templates/zh-CN/` 和 `templates/en/`，文件一一对应，条件块结构完全相同，只有文字不同。
 
 | 文档语言 `lang.doc` | 模板 | 文件名 |
 | --- | --- | --- |
-| 简体中文 | `zh-CN` | 按 `lang.filename`：中文（默认），或英文（用第五节映射表） |
-| English | `en` | 英文 |
+| `zh-CN` | `zh-CN` | 按 `lang.filename`：中文（`zh`，默认）或英文（`en`，按第五节映射） |
+| `en` | `en` | 英文 |
 | 其他语言 | `en`，生成后把正文翻译成该语言 | 英文 |
 
-下文所有模板路径都相对于选用的模板目录，记为 `<locale>/`。
+下文的模板路径都相对于选中的那套模板，写作 `<locale>/`。
 
 ## 二、产物清单
 
@@ -34,45 +36,50 @@
 | README 模板 | `agents-docs/templates/README模板.md` | `agents-docs/templates/readme.md` | 总是 |
 | 里程碑 README 模板 | `agents-docs/templates/里程碑README模板.md` | `agents-docs/templates/milestone-readme.md` | `milestones` |
 | 测试报告模板 | `agents-docs/templates/测试报告模板.md` | `agents-docs/templates/test-report.md` | `role.test` |
+| shim | — | — | `shims` 中列出、且还不存在的文件 |
+| collab 副本 | — | — | 设置了 `vendor`：`<vendor>collab/` |
 
-`agents-docs/` 下的文件生成到 `<agents_dir>/`，保持相对路径不变。
+`agents-docs/` 下的文件生成到 `<agents_dir>/`，保持相对路径。shim 的内容是一行标记注释加一行 `@AGENTS.md`。collab 副本是本 skill 目录去掉 `scripts/verify.py`。
 
-安装器**只生成上表的文件**，不替项目创建 `README.md`、需求文档等项目文档，也不建空目录。这些文档由各角色在实际工作中按需创建。
+安装器**只生成上表中的文件**，不创建 `README.md`、需求文档等项目文档，也不建空目录；这些由各角色在实际工作中按需创建。
 
 ## 三、条件块
 
-模板用 HTML 注释写条件，可以嵌套，也可以写在一行之内：
+模板用 HTML 注释表达条件，可以嵌套，也可以写在一行之内：
 
 ```markdown
 <!-- @if role.test && test.unit -->
-只在有测试角色且启用单元测试时保留的内容
+有测试角色且启用单元测试时才保留
 <!-- @else -->
-否则保留的内容
+否则保留这里
 <!-- @end -->
 ```
 
-运算符：`!`（非）、`&&`（且）、`||`（或），可以加括号。
+运算符：`!`（非）、`&&`（与）、`||`（或），可以用括号。
 
-| 条件 | 为真的情况 |
+| 条件 | 何时为真 |
 | --- | --- |
-| `role.product` / `role.design` / `role.develop` / `role.test` | 选中了产品 / 设计 / 开发 / 测试 |
-| `scope.project` / `scope.module` / `scope.both` | `doc.scope` 恰好是项目级 / 模块级 / 两者 |
-| `has.module` | `doc.scope` 是模块级或两者 |
+| `role.product` / `role.design` / `role.develop` / `role.test` | 选了产品 / 设计 / 开发 / 测试 |
+| `roles.multi` | 选了不止一个角色 |
+| `relay.auto` | `relay` 为 `auto` |
+| `scope.project` / `scope.module` / `scope.both` | `doc.scope` 恰好是 project / module / both |
+| `has.module` | `doc.scope` 是 module 或 both |
 | `milestones` | 启用里程碑 |
-| `test.unit` / `test.e2e` | 启用了单元测试 / E2E |
-| `test.any` | `test.kind` 不是「不启用」 |
-| `log.step` / `log.merge` | 日志粒度是每步一篇 / 同类合并 |
-| `git.commit` | AI 自行提交 |
-| `comments.jsdoc` / `comments.file` | 注释规范是 JSDoc / 指向项目文件 |
-| `filename.en` | 生成的文件名用英文（en 模板总为真；zh-CN 模板在 `lang.filename` 为英文时为真） |
-| `has.coding_rules` | `project.coding_rules` 不是「无」 |
-| `has.exclude` | `test.exclude` 不是「无」 |
-| `has.checks` | `check.lint`、`check.type`、`check.build` 中至少一个不是「无」 |
-| `has.unit_cmd` / `has.e2e_cmd` | `test.unit_cmd` / `test.e2e_cmd` 不是「无」 |
+| `test.unit` / `test.e2e` | 启用单元测试 / E2E |
+| `test.any` | `test.kind` 不是 `none` |
+| `test.self_check` | 选了开发和测试、启用单元测试，且 `test.dev_self_check` 为 true |
+| `log.step` / `log.merge` | 日志粒度为 `step` / `merge` |
+| `git.commit` | `git.commit` 为 `auto` |
+| `comments.jsdoc` / `comments.file` | 注释规范是 JSDoc / 项目内的规范文件 |
+| `filename.en` | 生成的文件名用英文（en 模板总为真；zh-CN 模板在 `lang.filename` 为 `en` 时为真） |
+| `has.coding_rules` | 设置了 `project.coding_rules` |
+| `has.exclude` | 设置了 `test.exclude` |
+| `has.checks` | `check.lint`、`check.type`、`check.build` 至少设置了一个 |
+| `has.unit_cmd` / `has.e2e_cmd` | 设置了 `test.unit_cmd` / `test.e2e_cmd` |
 
-`<!-- # ... -->` 是写给安装器看的说明，生成时删除。
+`<!-- # ... -->` 是写给安装器的说明，生成时删除。配置块里不放条件块。
 
-条件块和占位符在代码块（` ``` ` 围起来的部分）里同样要处理，模板里的目录树、日志模板都依赖这一点。
+代码块（` ``` `）里的条件块和占位符同样要处理，目录树和日志模板依赖这一点。
 
 ## 四、占位符
 
@@ -81,6 +88,10 @@
 | 占位符 | zh-CN | en |
 | --- | --- | --- |
 | `{{version}}` | 协议版本 | 同左 |
+| `{{sha}}` | 生成块的内容哈希（见第七节） | 同左 |
+| `{{source}}` | collab 的获取地址：`https://github.com/rina-coding/rinova-skills`；设置了 `vendor` 时为 `<vendor>collab/ · ` 加上这个地址 | 同左 |
+| `{{lang.doc}}` | 简体中文 | `en` 时为 `English`；其他语言照配置写 |
+| `{{y:KEY}}` | KEY 的值按 YAML 写法输出（见第七节）；只用于配置块 | 同左 |
 | `{{roles.list}}` | 选中的角色按链路顺序用「、」连接，角色名：产品、设计、开发、测试 | 用 `, ` 连接，角色名：PM、Designer、Developer、Tester |
 | `{{roles.chain}}` | 选中的角色用 ` → ` 连接；只有一个时就是它本身 | 同左 |
 | `{{roles.infer}}` | 只列选中的角色，用「；」连接：写需求 → 产品；出视觉稿 → 设计；改代码、写单测 → 开发；执行测试、写 E2E、出报告 → 测试 | 用 `; ` 连接：writing requirements → PM; producing mockups → Designer; changing code or writing unit tests → Developer; running tests, writing E2E or test reports → Tester |
@@ -92,15 +103,15 @@
 
 日志目录名固定为 `product`、`design`、`develop`、`test`，不随语言变化。
 
-命令和路径类配置值（`*_cmd`、`check.*`、`test.exclude`、`project.coding_rules`、`doc.root`、`doc.module_dir`、`agents_dir`）在配置块里存原文，不带反引号，反引号由模板加；描述类配置值（`*_location`、`test.e2e_tool`、`doc.module_map`）可以自带 Markdown 格式。
+命令和路径类配置值存原文，不带反引号，反引号由模板加；描述类配置值（`*_location`、`test.e2e_tool`、`doc.module_map`）可以自带 Markdown 格式。
 
-配置值是「无」（en 为 `none`）时，在规则正文和细则里删除这一项（协作配置块里照写，不加反引号）：独占一行或一个表格行的，整行删除；和其他项写在同一行的（例如「开发检查」一行里的三条命令），只删这一项，其余保留。
+空值在 zh-CN 模板里渲染为「无」，在 en 模板里渲染为 `none`。配置块之外，凡是因此出现 `` `无` `` 或 `` `none` `` 的行都整行删除，所以没设置的命令或路径会带走它所在的整行或整个表格行。
 
 ## 五、文件名映射
 
-只在 zh-CN 模板、`lang.filename` 为英文时使用：生成的文件名、以及正文中出现的文件名都按下表替换。en 模板本身就是英文文件名，不需要映射。
+只在用 zh-CN 模板且 `lang.filename` 为 `en` 时使用：生成的文件名、正文里提到的文件名，都按下表替换。en 模板本身已经是英文名。
 
-| 中文名 | 英文名 |
+| 中文 | 英文 |
 | --- | --- |
 | 需求文档.md | requirements.md |
 | 设计规范.md | design-spec.md |
@@ -122,41 +133,61 @@
 | 里程碑README模板.md | milestone-readme.md |
 | 测试报告模板.md | test-report.md |
 
-替换时先替换较长的名字：`README模板.md` 是 `里程碑README模板.md` 的一部分，要先替换后者。
+先替换长的：`README模板.md` 是 `里程碑README模板.md` 的一部分，必须先替换后者。
 
-入口文档始终叫 `README.md`，文件夹名始终用英文。en 模板里的项目文档名就是右列。
+入口文档固定叫 `README.md`，文件夹名固定用英文。en 模板里的项目文档名就是右列。
 
 ## 六、语言
 
-- `lang.doc` 决定模板（见第一节）。选「其他语言」时，用 en 模板生成后，把正文翻译成该语言；结构、规则、代码标识、文件名、标记注释保持不变。
-- `lang.comm` 写进 AGENTS.md 的第一条要求。
-- 协作配置块用文档语言书写，开始标记写明模板语言：`<!-- project-role:config BEGIN lang=zh-CN ... -->` 或 `lang=en`。升级和改配置时据此选模板，并按 `options.zh-CN.md` 的中英对照读取配置值。
+- `lang.doc` 决定用哪套模板（第一节）。其他语言用 en 模板生成后翻译成该语言；结构、规则、代码标识、文件名和标记注释保持不变。翻译后执行 `collab.py stamp`，让哈希与译文一致。
+- `lang.comm` 写成 AGENTS.md 的第一条指令。
+- 配置块在所有语言下都用同样的英文键和取值，只有注释跟随模板语言。
 
-## 七、生成步骤
+## 七、标记、哈希与配置块
 
-1. 读取配置（安装时来自访谈，升级或改配置时来自现有 AGENTS.md 的协作配置块）。
-2. 按第一节选定模板，按「产物清单」逐个处理满足条件的模板：
-   1. 求值条件块，保留为真的分支，删除所有 `@if` / `@else` / `@end` 和 `<!-- # -->` 注释；
-   2. 替换占位符，删除值为「无」的项；
-   3. 需要时按第五节替换文件名；
-   4. 整理格式：删除因裁剪而变空的小节和表格（模板里本来就是空的、留给使用者填写的小节和表格保留，例如日志模板的「过程」、测试报告的「缺陷」表）；有序列表重新编号；连续空行压成一行；
-   5. 文档语言是「其他语言」时翻译正文。
-3. `agents_dir` 下每个生成文件的第一行写生成标记，用文档语言：
-   - zh-CN：`<!-- 由 project-role {{version}} 生成。要改规则，请改 AGENTS.md 的「协作配置」后让 AI 重新生成，不要手改本文件。 -->`
-   - en：`<!-- Generated by project-role {{version}}. To change the rules, edit "Collaboration config" in AGENTS.md and ask the AI to regenerate. Do not edit this file by hand. -->`
-4. AGENTS.md 由三段组成，顺序固定：
-   1. `project-role:generated` 标记块：生成的规则正文；
-   2. `project-role:config` 标记块：协作配置；
-   3. 「项目补充」（en：Project notes）：项目自己维护，安装器永远不改。
+AGENTS.md 由三部分组成，顺序固定：
 
-## 八、自检
+1. 生成块，从 `<!-- collab:generated <版本> sha=<哈希> BEGIN… -->` 到 `<!-- collab:generated END -->`：生成的规则正文。
+2. 配置块，从 `<!-- collab:config BEGIN… -->` 到 `<!-- collab:config END -->`：一个标题、一句说明，以及 ` ```yaml ` 代码块里的配置。
+3. 「项目补充」（en 为 Project notes）：项目自己维护，安装器不改动。
 
-生成后逐条检查，不通过就修正后再交付：
+重新生成时替换这两个块，块前块后的内容原样保留。
 
-- [ ] 生成文件中没有残留的 `{{`、`@if`、`@else`、`@end`、`<!-- #`。
-- [ ] `AGENTS.md` 不超过 **8 KB**（`wc -c AGENTS.md`），每份细则不超过 **12 KB**。AGENTS.md 超出时，把说明性内容移进细则，AGENTS.md 只留硬约束和路由。
-- [ ] 没选的角色在生成结果中没有职责、写入范围、流程步骤或交接行。
-- [ ] 没启用的选项（里程碑、单元测试、E2E、注释规范）没有对应规则残留。
-- [ ] 全部生成文件使用同一种语言（代码标识除外），没有混入另一套模板的文字。
-- [ ] AGENTS.md 和细则里的相对链接都能打开。
-- [ ] 生成内容中的命令、路径与协作配置块一致。
+`agents_dir` 下每个生成文件的第一行是文档语言的生成标记：
+
+- zh-CN：`<!-- 由 collab {{version}} 生成（sha=<哈希>）。要改规则，请改 AGENTS.md 的「协作配置」后让 AI 用 collab 重新生成，不要手改本文件。collab：{{source}} -->`
+- en：`<!-- Generated by collab {{version}} (sha=<hash>). To change the rules, edit "Collaboration config" in AGENTS.md and ask the AI to regenerate with collab. Do not edit this file by hand. collab: {{source}} -->`
+
+`<哈希>` 是所覆盖文本（UTF-8）的 SHA-256 的前 12 位十六进制：AGENTS.md 覆盖 BEGIN 行之后到 `<!-- collab:generated END -->` 之前的全部内容；协议细则覆盖第一行之后的全部内容。哈希对不上，说明文件被手改过。手工生成又没法算哈希时写 `sha=none`，这类文件按「未校验」处理。
+
+配置值按 YAML 写法输出：空值在冒号后什么都不写；布尔值写 `true` / `false`；`doc.module_map` 每项写成一行 `- item`；其他列表写成 `[a, b]`；字符串以 YAML 指示符开头、包含 `: ` 或 ` #`、或者可能被读成布尔值、空值、数字时，用双引号括起来。
+
+## 八、生成步骤
+
+`collab.py generate` 按以下步骤执行；手工生成时照做：
+
+1. **读取配置**：有 `--config` 就读那个文件，否则读 AGENTS.md 的配置块。配置或已有生成块来自更新版本的 collab 时拒绝执行。缺少的配置项用默认值补齐并报告。校验：每个键都认识、每个值都合法；必填项不为空；至少一个角色；模块级或两者时有模块对应表；启用测试时有开发或测试；启用单元测试时有单元测试位置；启用 E2E 时有 E2E 位置和工具。
+2. **渲染**第二节中条件成立的每个产物：
+   1. 计算条件块，保留为真的分支，删除所有 `@if` / `@else` / `@end` 和 `<!-- # -->` 注释；
+   2. 替换占位符，删除空值所在的行（第四节）；
+   3. 需要时按第五节映射文件名；
+   4. 整理：有序列表重新编号，合并连续空行。按设计留空、供使用者填写的节和表格保留，例如日志模板的「过程」、测试报告的「缺陷」表；
+   5. 加上生成标记和哈希（第七节）。
+3. **组装 AGENTS.md**：替换生成块和配置块，其余内容保留。没有标记的 AGENTS.md，按用户的决定放进「项目补充」（并入）或整体替换（覆盖）。
+4. **保护手改**：哈希对不上的文件，以及产物路径上不是 collab 生成的文件，只有经用户同意（`--force`）才覆盖；不同意就什么都不写。
+5. **过期文件**：`agents_dir` 和旧生成块链接到的目录里、新配置不再产出的生成文件，以及 `shims` 里已经去掉的 collab shim。列给用户，经同意（`--prune`）后才删除。
+6. **shim**：列出的 shim 不存在就新建。已有的文件不改，请用户自己加上 `@AGENTS.md`。
+7. **collab 副本**：设置了 `vendor` 时，用新副本替换 `<vendor>collab/`；只在该目录不存在、或者本来就是 collab 副本时才替换。
+8. 文档语言为「其他」时**翻译**，然后重新计算哈希。
+
+## 九、自检
+
+`collab.py` 渲染后会检查以下各项，`collab.py check` 会在已安装的项目上再查一遍。手工生成时逐条检查：
+
+- [ ] 生成的文件里没有残留的 `{{`、`@if`、`@else`、`@end`、`<!-- #`。
+- [ ] `AGENTS.md` 不超过 **8 KB**，每份协议细则不超过 **12 KB**。AGENTS.md 超了，就把解释性内容移到细则里，AGENTS.md 只保留硬约束和路由。
+- [ ] AGENTS.md 和协议细则里的相对链接都能打开。
+- [ ] 没选的角色在产物里没有职责、写入范围、流程步骤或交接行。
+- [ ] 关闭的配置项（里程碑、单元测试、E2E、注释规范）没有留下规则。
+- [ ] 所有生成文件是同一种语言（代码标识和配置值除外），没有另一套模板的措辞。
+- [ ] 生成文本里的命令和路径与配置块一致。
