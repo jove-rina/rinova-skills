@@ -17,17 +17,18 @@
 <!-- @end -->
 
 <!-- @if role.develop && role.test && !test.self_check -->
-The Developer **does not run any tests**, including the unit tests they wrote; the Developer only runs lint, type checks, and builds.
+The Developer **does not run any tests**, including the unit tests they wrote; the Developer only runs configured developer checks.
 <!-- @end -->
 <!-- @if test.self_check -->
-The Developer may run the unit tests they wrote or changed with the incremental command as a self-check, recording the results under "Self-check results" in the developer log, not in the test report. Formal runs, reports, and re-tests belong to the Tester. The Developer never runs the full suite<!-- @if test.e2e --> or E2E tests<!-- @end -->.
+The Developer may run affected existing and new unit tests with the incremental command as a self-check, recording the results under "Self-check results" in the developer log, not in the test report. Formal runs, reports, and re-tests belong to the Tester. The Developer never runs the full suite<!-- @if test.e2e --> or E2E tests<!-- @end -->.
 <!-- @end -->
 
 ## Incremental only
 
-- Scope: the files changed, plus their direct callers.
+- Start with changed files and direct callers. For shared libraries, public types, schema or build changes, follow transitive dependencies to affected modules and user journeys. If scope is unclear, describe the risks and request approval for a full run.
+- For each formal run record direct and indirect impact, actual coverage, gaps with reasons and residual risks in the <!-- @if role.test -->report<!-- @else -->developer log<!-- @end -->. Mark unknown scope explicitly.
 <!-- @if role.test -->
-- The changed files come from "Changed files" in the developer log; record the version under test as `git rev-parse --short HEAD` at the time of the run.
+- Reconcile handoff logs with the working tree. Independently verify acceptance criteria and failure paths each round.
 <!-- @end -->
 - Never run the full suite unless the user explicitly asks.
 <!-- @if has.exclude -->
@@ -55,7 +56,7 @@ The Developer may run the unit tests they wrote or changed with the incremental 
 - **No run command is configured yet**: once the E2E environment is set up, add the command to "Collaboration config" in AGENTS.md and ask the AI to regenerate. Until then, keep writing E2E tests but do not run them, and record "not run: no command configured" as the test result in the <!-- @if role.test -->report<!-- @else -->log<!-- @end -->.
 <!-- @end -->
 - Cover critical paths only<!-- @if has.module -->, and only for modules with UI<!-- @end -->.
-- If you get stuck on a missing environment, unavailable login or API, or repeated timeouts, **skip it** and note "E2E skipped: reason" <!-- @if role.test -->in the report<!-- @else -->in the log<!-- @end -->. Do not block the overall flow.
+- Record skipped paths and reasons for unavailable environments or persistent timeouts. Block delivery if a required acceptance check remains unverified.
 <!-- @end -->
 <!-- @end -->
 
@@ -66,9 +67,11 @@ This project has no automated tests. The Tester verifies changes manually (run t
 
 ## Test reports
 
-- <!-- @if milestones -->Changes inside a milestone go in that milestone's `test-report.md`, appending rounds; <!-- @end -->changes outside milestones go in `test/reports/YYYY-MM-DD-topic.md`.
+- Record the actual acceptance mode each round. Keep defect IDs stable and record recheck counts and evidence per the workflow.
+- At each run record the baseline from `git rev-parse --short HEAD`, `git status --short`, tested files and related logs. Summarize staged, unstaged and untracked changes, adding a diff hash if needed. Note when there is no baseline.
+- Write <!-- @if milestones -->milestone reports to the current `test-report.md` and other reports <!-- @end -->to `test/reports/YYYY-MM-DD-topic.md`.
 - Use the [test report template](templates/test-report.md). Append a section per round; never edit earlier rounds.
-- The verdict is "pass", "pass with conditions", or "fail".
+- Use pass, pass with conditions, fail or unverified. Missing required evidence prevents a pass.
 
 ## Defect severity
 

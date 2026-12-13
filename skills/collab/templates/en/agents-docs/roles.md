@@ -6,7 +6,7 @@ Below, "doc root" means {{doc.base}}.
 
 ## Responsibilities and write scope
 
-Each role writes only within its own scope. Paths are relative to the doc root.
+The table assigns ownership. See General rules for limited sync edits. Document paths are relative to the doc root.
 
 | Role | Responsibilities | Write scope |
 | --- | --- | --- |
@@ -17,20 +17,20 @@ Each role writes only within its own scope. Paths are relative to the doc root.
 | Designer | Designs the UI and interactions and **must deliver mockups** (SVG, or an HTML demo that opens directly) | `design-spec.md`, `design/`<!-- @if milestones --> (root and milestones)<!-- @end -->, `logs/design/` |
 <!-- @end -->
 <!-- @if role.develop -->
-| Developer | Breaks down tasks and implements features<!-- @if test.unit -->; writes unit tests<!-- @end --><!-- @if !role.test && test.e2e -->; writes E2E tests<!-- @end --><!-- @if role.test && !test.self_check -->; **does not run tests or do test acceptance**<!-- @end --><!-- @if test.self_check -->; may run their own unit tests as a self-check, but does no test acceptance<!-- @end --> | Code, `README.md`, `api-contract.md`, `architecture.md`, `develop/`<!-- @if milestones --> (root and milestones), `milestones/README.md`, milestone `README.md`, `tasks.md`, `decisions.md`<!-- @end --><!-- @if test.unit -->, unit test files<!-- @end --><!-- @if !role.test && test.e2e -->, E2E scripts<!-- @end -->, `logs/develop/` |
+| Developer | Breaks down tasks and implements features<!-- @if test.unit -->; writes unit tests<!-- @end --><!-- @if !role.test && test.e2e -->; writes E2E tests<!-- @end --><!-- @if role.test && !test.self_check -->; **does not run tests or do test acceptance**<!-- @end --><!-- @if test.self_check -->; may run affected existing and new unit tests as a self-check, but does no test acceptance<!-- @end --> | Code, `README.md`, `api-contract.md`, `architecture.md`, `develop/`<!-- @if milestones --> (root and milestones), `milestones/README.md`, milestone `README.md`, `tasks.md`, `decisions.md`<!-- @end --><!-- @if test.unit -->, unit test files<!-- @end --><!-- @if !role.test && test.e2e -->, E2E scripts<!-- @end -->, `logs/develop/` |
 <!-- @end -->
 <!-- @if role.test -->
-| Tester | <!-- @if test.unit -->Runs the unit tests written by the Developer; <!-- @end --><!-- @if test.e2e -->writes and runs E2E tests; <!-- @end --><!-- @if !test.any -->verifies changes manually against the acceptance criteria; <!-- @end -->writes test cases and test reports; logs defects | `test-cases.md`, `test/`<!-- @if milestones --> (root and milestones), milestone `test-report.md`<!-- @end --><!-- @if test.e2e -->, E2E scripts<!-- @end -->, `logs/test/` |
+| Tester | <!-- @if test.unit --><!-- @if !role.develop -->Writes unit tests and runs them when configured.<!-- @else -->Runs unit tests when configured.<!-- @end --> <!-- @end --><!-- @if test.e2e -->writes E2E tests and runs them once configured, <!-- @end --><!-- @if !test.any -->verifies changes manually against the acceptance criteria; <!-- @end -->writes test cases and test reports; logs defects | `test-cases.md`, `test/`<!-- @if milestones --> (root and milestones), milestone `test-report.md`<!-- @end --><!-- @if test.e2e -->, E2E scripts<!-- @end --><!-- @if !role.develop && test.unit -->, unit test files<!-- @end -->, `logs/test/` |
 <!-- @end -->
 
 <!-- @if !role.develop -->
 The {{owner.readme}} maintains `README.md`<!-- @if milestones --> and `milestones/README.md`<!-- @end -->.
 <!-- @end -->
 <!-- @if role.develop && role.test && test.unit && !test.self_check -->
-The split for unit tests is fixed: **the Developer writes them, the Tester runs them**. The Developer only runs lint, type checks, and builds, never tests.
+The split for unit tests is fixed: **the Developer writes them, the Tester runs them**. The Developer only runs configured developer checks, never tests.
 <!-- @end -->
 <!-- @if test.self_check -->
-The split for unit tests: **the Developer writes them and may run the ones they wrote or changed as a self-check**, recording the results under "Self-check results" in the developer log. The Tester owns formal runs, reports, and re-tests; test reports count only the Tester's own runs.
+The split for unit tests: **the Developer writes them and may run affected existing and new unit tests as a self-check**, recording the results under "Self-check results" in the developer log. The Tester owns formal runs, reports, and re-tests; test reports count only the Tester's own runs.
 <!-- @end -->
 
 ## Handoffs
@@ -64,20 +64,20 @@ The split for unit tests: **the Developer writes them and may run the ones they 
 - **No Designer**: there is no mockup step. UI changes follow the existing look and feel; note this in the log.
 <!-- @end -->
 <!-- @if !role.test && test.any -->
-- **No Tester**: the Developer runs the tests related to the change and records the results under "Test results" in the developer log; no test report is produced.
+- **No Tester**: the Developer uses configured commands for affected tests, logs results and reasons for omissions, and summarizes them on request.
 <!-- @end -->
 <!-- @if !role.test && !test.any -->
-- **No Tester**: delivery is <!-- @if has.checks -->judged by the developer checks (lint, type check, build) and <!-- @end -->accepted by the user.
+- **No Tester**: delivery is <!-- @if has.checks -->judged by the developer checks (configured checks only) and <!-- @end -->accepted by the user.
 <!-- @end -->
 <!-- @if !role.develop -->
-- **No Developer**: this protocol covers document collaboration only; code changes are out of scope.
+- **No Developer**: leave application code untouched.<!-- @if test.any --> The Tester may maintain enabled test scripts.<!-- @end -->
 <!-- @end -->
 <!-- @end -->
 
 ## General rules
 
-- Everyone writes their own logs. Do not edit other people's logs or documents they own.
-- If a document owned by someone else has a problem, record it in your own log (which document, what the problem is, how you suggest fixing it) and hand it to the owner. Do not copy content you need from them into your own documents; wait for them to add it.
+- Correct links, names or obvious typos affected by this task and log files and reasons. Never edit others’ logs, acceptance decisions or archives.
+- Hand off changes in meaning, responsibility or acceptance criteria. Record evidence, proposal and owner. Resolve ambiguous requirements with the user first.
 - Logs record the process; they do not replace formal documents.
 <!-- @if roles.multi -->
 - One AI may cover several roles in turn within a session (see "Steps" in AGENTS.md for when to switch), but each piece of work still follows the write scope and log directory of the role it was done under.

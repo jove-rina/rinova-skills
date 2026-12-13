@@ -6,7 +6,7 @@ This document explains how the "Collaboration config" becomes the target project
 
 `scripts/collab.py` implements these rules; use it whenever Python 3.8+ is available. This document is its specification, and the procedure to follow by hand when Python is not available.
 
-Protocol version: **2.0.0**
+Protocol version: **3.0.0**
 
 ## 1. Which template set
 
@@ -67,9 +67,10 @@ Operators: `!` (not), `&&` (and), `||` (or); parentheses are allowed.
 | `milestones` | milestones are on |
 | `test.unit` / `test.e2e` | unit tests / E2E are on |
 | `test.any` | `test.kind` is not `none` |
-| `test.self_check` | Developer and Tester are selected, unit tests are on, and `test.dev_self_check` is true |
+| `test.self_check` | Developer and Tester are selected, unit tests are on with a configured command, and `test.dev_self_check` is true |
 | `log.step` / `log.merge` | log granularity is `step` / `merge` |
 | `git.commit` | `git.commit` is `auto` |
+| `git.ai_attribution` | AI attribution enabled. Use only inside the `git.commit` condition |
 | `comments.jsdoc` / `comments.file` | the comment standard is JSDoc / a project file |
 | `filename.en` | generated file names are English (always true for en; true for zh-CN when `lang.filename` is `en`) |
 | `has.coding_rules` | `project.coding_rules` is set |
@@ -89,6 +90,7 @@ Conditional blocks and placeholders inside code fences (` ``` `) are processed t
 | --- | --- | --- |
 | `{{version}}` | protocol version | same |
 | `{{sha}}` | content hash of the generated block (section 7) | same |
+| `{{config_sha}}` | digest of normalized settings (section 7) | same |
 | `{{source}}` | where to get collab: `https://github.com/rina-coding/rinova-skills`; with `vendor`, `<vendor>collab/ · ` followed by that URL | same |
 | `{{lang.doc}}` | 简体中文 | `English` for `en`; the language name as configured otherwise |
 | `{{y:KEY}}` | the value of KEY written as YAML (section 7); only in the config block | same |
@@ -109,7 +111,7 @@ An empty value renders as 「无」 (zh-CN) or `none` (en). Outside the config b
 
 ## 5. File name mapping
 
-Used only with the zh-CN templates when `lang.filename` is `en`: replace generated file names, and file names mentioned in the text, according to this table. The en templates already use English names.
+For Chinese templates with English file names, map template literals and link targets using this table. Take output names from the corresponding English template paths. Preserve user values, directory prefixes and project notes verbatim.
 
 | Chinese | English |
 | --- | --- |
@@ -151,7 +153,7 @@ AGENTS.md has three parts in a fixed order:
 2. The config block, from `<!-- collab:config BEGIN… -->` to `<!-- collab:config END -->`: a heading, one sentence, and the config in a ` ```yaml ` fence.
 3. "Project notes" (zh-CN: 项目补充): maintained by the project; the installer never touches it.
 
-Regeneration replaces the two blocks and keeps everything before and after them.
+Replace each block independently, preserving user text before, between and after them. Require one matching pair of each kind from the same generator, generated block first. Stop on incomplete, overlapping, mixed or duplicate markers even with force.
 
 The first line of every file generated in `agents_dir` is a marker in the document language:
 
@@ -160,29 +162,35 @@ The first line of every file generated in `agents_dir` is a marker in the docume
 
 `<hash>` is the first 12 hex digits of the SHA-256 of the UTF-8 text it covers: for AGENTS.md, everything after the BEGIN line up to `<!-- collab:generated END -->`; for a protocol doc, everything after the first line. A file whose hash no longer matches was edited by hand. When generating by hand without a way to compute hashes, write `sha=none`; such files are treated as unverified.
 
+Add ` config_sha=<digest>` after `BEGIN` in the config opening marker. Normalize all settings with defaults, then serialize as compact JSON with sorted keys, UTF-8, unescaped non-ASCII, separators `,` and `:`, and no trailing newline. Use the first 12 hex digits of SHA-256. Use `config_sha=none` when manual hashing is unavailable. Translation and `stamp` preserve this value. In every language `check` recomputes it and requests regeneration for a missing, invalid or mismatched digest.
+
+Append ` source_sha=<digest>` after `config_sha`. Render the selected AGENTS.md and protocol docs including original markers, config and hashes, before inserting this field, user notes, pending directories or translations. Hash the map of relative paths to full rendered text using the same JSON and digest rules above. Use `source_sha=none` if manual hashing is unavailable. Translation and `stamp` preserve the original value. For all languages `check` compares it against a fresh render and requests regeneration if missing or different even at the same version.
+
 Config values are written as YAML: an empty value as nothing after the colon; booleans as `true` / `false`; `doc.module_map` as `- item` lines; other lists as `[a, b]`; a string in double quotes when it starts with a YAML indicator character, contains `: ` or ` #`, or could be read as a boolean, null, or number.
+
+Read a legacy blank `test.kind` as `none` and emit the explicit value `none` on regeneration.
 
 ## 8. Steps
 
 What `collab.py generate` does; follow the same steps by hand:
 
-1. **Read the config**: from the file given with `--config`, otherwise from the config block in AGENTS.md. Refuse when the config or the existing generated block is from a newer collab. Fill missing options with defaults and report them. Validate: every key known and every value allowed; required values present; at least one role; a module map for module or both scope; a Developer or Tester when testing is on; a unit test location when unit tests are on; an E2E location and tool when E2E is on.
+1. **Read the config**: from the file given with `--config`, otherwise from the config block in AGENTS.md. Refuse when the config or the existing generated block is from a newer collab. Fill missing options with defaults and report them. Validate: every key known and every value allowed; required values present; at least one role; a module map for module or both scope; a Developer or Tester when testing is on; a unit test location when unit tests are on; an E2E location and tool when E2E is on. Use project-relative paths without symbolic links for protocol and vendor outputs.
 2. **Render** every output in section 2 whose condition holds:
    1. Evaluate conditional blocks, keep the true branches, and remove every `@if` / `@else` / `@end` and `<!-- # -->` comment;
-   2. Replace placeholders and drop lines with empty values (section 4);
-   3. Map file names per section 5 when needed;
+   2. Apply section 5 to template literals and only the file name part of link placeholders.
+   3. Expand remaining placeholders and drop empty lines per section 4.
    4. Tidy up: renumber ordered lists and collapse runs of blank lines. Sections and tables that are empty by design for users to fill in stay, such as "Process" in the log template or the "Defects" table in the test report;
    5. Add the marker and hash (section 7).
 3. **Assemble AGENTS.md**: replace the generated and config blocks and keep the rest. An AGENTS.md without markers is either kept under "Project notes" (merge) or replaced (overwrite), as the user decides.
 4. **Protect hand edits**: a file whose hash does not match, or a file at an output path that collab did not generate, is overwritten only with the user's consent (`--force`). Without consent nothing is written.
-5. **Obsolete files**: generated files in `agents_dir`, and in the directories the old generated block linked to, that the config no longer produces; and collab shims no longer listed in `shims`. List them; delete them only with the user's consent (`--prune`).
+5. **Obsolete files**: generated files in `agents_dir`, and in the directories the old generated block linked to, that the config no longer produces; and collab shims no longer listed in `shims`. List them; delete them only with the user's consent (`--prune`). At the end of the config block outside YAML, persist old directories with pending docs as `<!-- collab:pending ["old/"] -->`. Include them in generation and audits until cleanup. Keep entries for retained edits and omit empty lists.
 6. **Shims**: create each listed shim that does not exist. Never modify an existing file; ask the user to add `@AGENTS.md` to it instead.
-7. **Copy of collab**: with `vendor`, replace `<vendor>collab/` with a fresh copy, but only if the directory is missing or already a copy of collab.
+7. **Vendor**. Check `<vendor>collab/.collab-files.json`, a map of relative file paths to full SHA-256 hashes excluding itself, Python caches and .DS_Store. A missing or invalid manifest or any added, missing or changed file requires consent. Use `--replace-vendor` to replace only a recognized collab copy with a backup. Other conflicts still block writes. `--force` covers all conflicts. Reject nested source and destination trees. Skip copying onto the running copy. Stage the new tree and manifest on the same filesystem, move the old tree aside and restore it if the swap fails. Reject replacement of a newer copy with an older one. Even `--force` cannot replace another skill, an unrecognized directory or a shared checkout. External `check` also compares the current skill inventory excluding the maintainer script `verify.py`, reporting content differences even at the same version.
 8. **Translate** if the document language is "other", then stamp the hashes.
 
 ## 9. Self-check
 
-`collab.py` checks these after rendering and `collab.py check` repeats them on an installed project. When generating by hand, check each one:
+`collab.py` checks these after rendering and `collab.py check` repeats them on an installed project. When generating by hand, check each one: Before writing, validate the assembled files including user text and pending directories. Report size overruns without truncating user content.
 
 - [ ] No leftover `{{`, `@if`, `@else`, `@end`, or `<!-- #` in the generated files.
 - [ ] `AGENTS.md` is at most **8 KB** and each protocol doc at most **12 KB**. If AGENTS.md is too large, move explanations into the protocol docs and keep only hard rules and routing in AGENTS.md.

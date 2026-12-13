@@ -20,12 +20,15 @@ import io
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import collab  # noqa: E402
+import skill_update as shared  # noqa: E402
 
 ROOT = collab.ROOT
 TPL = collab.TPL
@@ -42,10 +45,24 @@ FIXTURES = {
         'test.kind': 'unit', 'test.unit_location': '与源码同目录 `*.test.ts`',
         'test.unit_cmd': 'pnpm vitest related --run', 'test.unit_full_cmd': 'pnpm test',
         'check.lint': 'pnpm eslint', 'check.type': 'pnpm tsc --noEmit', 'check.build': 'pnpm build'},
+    'en-solo': {
+        'lang.comm': 'English', 'lang.doc': 'en', **collab.PRESETS['solo'],
+        'test.kind': 'unit', 'test.unit_location': 'tests/', 'test.unit_cmd': 'pytest'},
+    'zh-missing': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', **collab.PRESETS['dev-test'],
+        'test.kind': 'unit+e2e', 'test.unit_location': 'tests/', 'test.e2e_location': 'e2e/',
+        'test.e2e_tool': 'Playwright'},
     'zh-devtest': {
         'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'roles': ['develop', 'test'], 'milestones': False,
         'relay': 'auto', 'test.kind': 'unit', 'test.unit_location': '`tests/*.test.ts`',
         'test.unit_cmd': 'pnpm vitest related --run', 'check.lint': 'pnpm eslint', 'log.granularity': 'step'},
+    'zh-handoff': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', **collab.PRESETS['dev-test'],
+        'relay': 'auto', 'test.kind': 'unit', 'test.dev_self_check': False,
+        'test.unit_location': 'tests/', 'test.unit_cmd': 'python3 -m unittest tests.test_price'},
+    'zh-test-en-files': {
+        'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'lang.filename': 'en',
+        'roles': ['test'], 'milestones': False, 'test.kind': 'none'},
     'zh-edge': {
         'lang.comm': '简体中文', 'lang.doc': 'zh-CN', 'lang.filename': 'en', 'roles': ['develop'],
         'doc.scope': 'both', 'doc.module_map': ['packages/ui | 组件库 | yes', 'packages/core | 逻辑 | no'],
@@ -196,6 +213,45 @@ def check_fixture(name, fx, out):
         for pat in ('project-role', '- 提交：', '- Commits:', '「提交」一栏', 'under "Commits"', 'separately with type'):
             if pat in t:
                 fail(f'{name}: stale wording "{pat}" in {rel}')
+    # Check intended behavior independently of the renderer's condition table.
+    rules = '\n'.join(text.split('<!-- collab:config BEGIN')[0] for text in files.values())
+    required = {
+        'en-solo': ['0/2', '2/2', 'Auto-commit', 'git diff --cached', 'For a single role', 'read-only'],
+        'zh-handoff': ['不执行任何测试', '直接以下一个角色继续', '下游尚未开始的验收不阻止',
+                       '本角色必要验证受阻', '发现缺陷本身不阻止交接',
+                       '首次发现记 0/2', '未验证不计次', '2/2', '沿用已确认的次数', '先从原始需求', '独立上下文', '未覆盖项与原因', '剩余风险'],
+        'zh-devtest': ['日志末尾的最新状态', '仅修正笔误', '已有和新增单元测试', '两轮修复失败', '下一负责人', '被测工作区', '不自行 commit'],
+        'zh-nocmd': ['未执行：命令未配置'],
+        'zh-missing': ['| 单元测试 | 未配置命令 | 未执行 |', '| E2E | 未配置命令 | 未执行 |'],
+        'en-docs-only': ['| Manual check |', 'Tested tree', 'boundary and failure cases', 'Residual risks'],
+        'en-lean': ['transitive dependencies', 'affected existing and new unit tests'],
+        'en-full': ['does not run any tests', 'Do not commit', 'Pending downstream acceptance',
+                    'separate context', 'A defect alone does not block handoff',
+                    'Keep the count when unverified', 'Gaps and reasons', 'latest status'],
+    }
+    forbidden = {
+        'zh-handoff': ['自检结果', '可以执行受影响'],
+        'en-solo': ['separate context', 'test report template'],
+        'zh-devtest': ['lint、类型检查', '只执行自己'],
+        'zh-edge': ['测试.md', 'testing.md', '按影响范围做增量'],
+        'zh-nocmd': ['执行与改动相关的测试', '跑 lint'],
+        'zh-missing': ['自检结果', '可以执行受影响'],
+        'en-docs-only': ['Incremental only', 'Unit tests'],
+        'en-full': ['may self-check', 'Auto-commit'],
+    }
+    for phrase in required.get(name, []):
+        if phrase not in rules:
+            fail(f'{name}: missing rule {phrase!r}')
+    for phrase in forbidden.get(name, []):
+        if phrase in rules:
+            fail(f'{name}: unexpected rule {phrase!r}')
+    mode = '验收方式：独立上下文 / 同会话' if loc == 'zh-CN' else 'Acceptance mode: separate context / same session'
+    reports = [t for rel, t in files.items() if rel.endswith(('/测试报告模板.md', '/test-report.md'))]
+    if 'test' in roles:
+        if len(reports) != 1 or mode not in reports[0] or 'N/2' not in reports[0]:
+            fail(f'{name}: missing acceptance mode or defect counter in report template')
+    elif reports:
+        fail(f'{name}: unexpected report template')
     ag = collab.Agents(files['AGENTS.md'])
     cfg, _ = collab.load(ag.yaml())
     cfg2, _ = collab.load(config_text(fx))
@@ -225,6 +281,27 @@ def scenarios(base):
     def expect(label, cond, log=''):
         if not cond:
             fail(f'{label}\n{log}')
+
+    # Disposable inputs for live agent trials. The evaluator keeps the rubric outside the project.
+    for name in ('zh-handoff', 'zh-missing', 'en-solo'):
+        p = fresh('trial-' + name)
+        trial = dict(FIXTURES[name], **{'project.stack': 'Python 3', 'project.summary': 'Price calculator'})
+        if name == 'en-solo':
+            trial['test.unit_cmd'] = 'python3 -m unittest tests.test_price'
+        cfg = _write(base / (p.name + '.yaml'), config_text(trial))
+        code, log = run('generate', '--project', p, '--config', cfg)
+        expect('trial setup failed for ' + name, code == 0, log)
+        (p / 'tests').mkdir()
+        _write(p / 'tests/__init__.py', '')
+        _write(p / 'README.md', '# Price calculater\n')
+        _write(p / 'price.py', 'def total(cents, discount):\n    return cents - discount\n')
+        _write(p / 'cart.py', 'from price import total\n\ndef subtotal(cents, discount):\n    return total(cents, discount)\n')
+        _write(p / 'checkout.py', 'from cart import subtotal\n\ndef due(cents, discount):\n    return subtotal(cents, discount)\n')
+        _write(p / 'tests/test_price.py', 'import unittest\nfrom price import total\n\n'
+               'class PriceTest(unittest.TestCase):\n'
+               '    def test_discount(self):\n        self.assertEqual(total(10, 3), 7)\n')
+        code, log = run('check', '--project', p)
+        expect('invalid trial protocol for ' + name, code == 0, log)
 
     p = fresh('s-regen')
     run('generate', '--project', p, '--config', cfg_file)
@@ -260,6 +337,17 @@ def scenarios(base):
 
     text = agents.read_text(encoding='utf-8')
     agents.write_text(text.replace('agents_dir: docs/agents/', 'agents_dir: docs/collab/'), encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('move must report pending cleanup', code == 0 and 'obsolete' in log, log)
+    code, log = run('check', '--project', p)
+    expect('audit lost old directory', code == 1 and 'docs/agents/' in log, log)
+    run('generate', '--project', p)
+    saved = test_doc.read_bytes()
+    test_doc.write_bytes(saved + b'local note')
+    code, log = run('generate', '--project', p, '--prune')
+    expect('prune forgot a retained edit', code == 0 and test_doc.exists()
+           and run('check', '--project', p)[0] == 1, log)
+    test_doc.write_bytes(saved)
     code, log = run('generate', '--project', p, '--prune')
     expect('moving agents_dir did not prune the old directory',
            code == 0 and not (p / 'docs/agents').exists() and (p / 'docs/collab/测试.md').exists(), log)
@@ -281,6 +369,104 @@ def scenarios(base):
     agents.write_text(text.replace('shims: [CLAUDE.md, GEMINI.md]', 'shims:'), encoding='utf-8')
     code, log = run('generate', '--project', p, '--prune')
     expect('shim not pruned', not (p / 'CLAUDE.md').exists() and (p / 'GEMINI.md').exists(), log)
+
+    # Clean inventory, same version, different source.
+    other_skill = fresh('s-same-version') / 'collab'
+    collab.install_vendor(other_skill)
+    _write(other_skill / 'references/options.md', 'New guidance')
+    collab.install_vendor(vendored, other_skill)
+    code, log = run('check', '--project', p)
+    expect('same-version vendor drift missed', code == 1 and 'different skill contents' in log
+           and not collab.vendor_changes(vendored), log)
+    run('generate', '--project', p)
+    # Simulate an interrupted swap after moving the old tree aside.
+    rename = pathlib.Path.rename
+
+    def fail_swap(path, target):
+        if target == vendored.resolve() and path.name == 'new':
+            raise OSError('simulated swap failure')
+        return rename(path, target)
+
+    with mock.patch.object(pathlib.Path, 'rename', fail_swap):
+        code, log = run('generate', '--project', p)
+    expect('failed swap lost vendor', code == 1 and collab.is_collab_skill(vendored)
+           and not collab.vendor_changes(vendored), log)
+    manifest = vendored / collab.MANIFEST
+    manifest.unlink()
+    expect('legacy vendor overwritten', run('generate', '--project', p)[0] == 2 and not manifest.exists())
+    saved = collab.read(agents)
+    _write(agents, saved.replace('# AGENTS.md', '# Edited', 1))
+    code, log = run('generate', '--project', p, '--replace-vendor')
+    expect('vendor approval overwrote hand edits', code == 2 and not manifest.exists(), log)
+    _write(agents, saved)
+    code, log = run('generate', '--project', p, '--replace-vendor')
+    expect('legacy vendor not backed up', code == 0 and 'backup:' in log and manifest.exists(), log)
+    extra = vendored / 'local.md'
+    extra.write_text('keep', encoding='utf-8')
+    original = agents.read_bytes()
+    code, log = run('generate', '--project', p)
+    expect('extra vendor file lost', code == 2 and 'local.md' in log and extra.exists()
+           and agents.read_bytes() == original, log)
+    run('generate', '--project', p, '--force', '--dry-run')
+    expect('dry run replaced vendor', extra.exists())
+    run('generate', '--project', p, '--force')
+    expect('confirmed vendor replacement failed', not extra.exists())
+    (vendored / 'references/options.md').write_text('edited', encoding='utf-8')
+    expect('vendor edit missed', run('generate', '--project', p)[0] == 2 and run('check', '--project', p)[0] == 1)
+
+    p = fresh('s-preserve')
+    custom = dict(FIXTURES['zh-edge'], **{'project.coding_rules': 'docs/测试.md', 'project.summary': '测试.md'})
+    run('generate', '--project', p, '--config', _write(base / 'custom.yaml', config_text(custom)))
+    agents = p / 'AGENTS.md'
+    original = collab.read(agents)
+    expect('filename mapping leaked into config', 'project.coding_rules: docs/测试.md' in original)
+    edited = original.replace('<!-- collab:config BEGIN', 'KEEP ME\n<!-- collab:config BEGIN')
+    collab.write(agents, edited)
+    code, log = run('generate', '--project', p)
+    expect('interleaved text lost', code == 0 and collab.read(agents) == edited, log)
+    for broken in (original + original, original.replace('collab:config END', 'missing')):
+        collab.write(agents, broken)
+        expect('ambiguous markers accepted', run('generate', '--project', p, '--force')[0] != 0
+               and collab.read(agents) == broken and run('check', '--project', p)[0] != 0)
+    collab.write(agents, original + 'x' * 8192)
+    code, log = run('generate', '--project', p)
+    expect('merged file size missed', code != 0 and '8192' in log and run('check', '--project', p)[0] == 1, log)
+
+    for preset, mode in [('solo', 'auto'), ('dev-test', 'manual'), ('team', 'manual')]:
+        code, log = run('draft', '--preset', preset, '--lang', 'en')
+        expect('commit mode for ' + preset, code == 0 and 'git.commit: ' + mode in log)
+        expect('AI attribution must default off for ' + preset, 'git.ai_attribution: false' in log)
+
+    for lang, off, on in [('zh-CN', '不添加 AI 生成说明', '添加当前 AI 工具的署名'),
+                          ('en', 'Omit AI generation notices', 'Credit the current AI tool once')]:
+        p = fresh('s-credit-' + lang)
+        for mode, enabled in [('auto', False), ('auto', True), ('manual', True), ('auto', False)]:
+            settings = dict(FIXTURES['en-solo'], **{'lang.doc': lang, 'git.commit': mode,
+                                                    'git.ai_attribution': enabled})
+            config = _write(base / 'credit.yaml', config_text(settings))
+            code, log = run('generate', '--project', p, '--config', config)
+            rules = collab.read(p / 'AGENTS.md').split('<!-- collab:config BEGIN')[0]
+            docs = '\n'.join(collab.read(f) for f in (p / 'docs').rglob('*.md'))
+            auto = mode == 'auto'
+            expect(f'AI attribution {lang} {mode} {enabled}', code == 0
+                   and (off in rules) == (auto and not enabled)
+                   and (on in rules) == (auto and enabled)
+                   and ('Co-Authored-By' in docs) == (auto and not enabled)
+                   and ('git log -1 --format=%B' in docs) == auto
+                   and run('check', '--project', p)[0] == 0, log)
+    p = fresh('s-blank')
+    blank = config_text(FIXTURES['zh-edge']).replace('test.kind: none', 'test.kind:')
+    code, log = run('generate', '--project', p, '--config', _write(base / 'blank.yaml', blank))
+    expect('legacy blank test.kind activated tests', code == 0 and not (p / 'docs/agents/testing.md').exists()
+           and 'test.kind: none' in collab.read(p / 'AGENTS.md'), log)
+
+    p = fresh('s-upgrade')
+    old = config_text(dict(fx, **{'version': '2.0.0', 'git.commit': 'auto'}))
+    old = old.replace('git.ai_attribution: false\n', '')
+    code, log = run('generate', '--project', p, '--config', _write(base / 'old.yaml', old))
+    expect('upgrade changed explicit commit mode', code == 0 and 'upgrading the protocol from 2.0.0' in log
+           and 'git.commit: auto' in collab.read(p / 'AGENTS.md')
+           and 'git.ai_attribution: false' in collab.read(p / 'AGENTS.md'), log)
 
     p = fresh('s-existing')
     (p / 'AGENTS.md').write_text('# Old rules\n\n- keep me\n', encoding='utf-8')
@@ -329,6 +515,36 @@ def scenarios(base):
     code, log = run('check', '--project', p)
     expect('check after stamp is not clean', code == 0, log)
 
+    # A same-version template change must be visible even in a stamped translation.
+    tpl = fresh('s-template-change') / 'templates'
+    shutil.copytree(TPL, tpl)
+    with (tpl / 'en/agents-docs/roles.md').open('a', encoding='utf-8') as f:
+        f.write('New role rule.\n')
+    with mock.patch.object(collab, 'TPL', tpl):
+        run('stamp', '--project', p)
+        code, log = run('check', '--project', p)
+        expect('same-version translation drift missed', code == 1 and 'source digest' in log, log)
+
+    # Stamping prose must never bless stale settings, even for translated output.
+    agents = p / 'AGENTS.md'
+    original = collab.read(agents)
+    formatted = original.replace('relay: ask', 'relay:   ask  # unchanged')
+    _write(agents, formatted)
+    code, log = run('check', '--project', p)
+    expect('formatting changed config digest', formatted != original and code == 0, log)
+    _write(agents, original.replace('relay: ask', 'relay: auto'))
+    code, log = run('stamp', '--project', p, 'AGENTS.md')
+    expect('stamp failed', code == 0, log)
+    code, log = run('check', '--project', p)
+    expect('stale translated config passed check', code == 1 and 'config changed' in log, log)
+    _write(agents, re.sub(r' config_sha=[0-9a-f]{12}', '', original))
+    code, log = run('check', '--project', p)
+    expect('legacy config without digest passed check', code == 1 and 'config digest' in log, log)
+    code, log = run('generate', '--project', p)
+    expect('legacy config did not regenerate', code == 0 and 'config_sha=' in collab.read(agents), log)
+    code, log = run('check', '--project', p)
+    expect('regenerated config digest invalid', code == 0, log)
+
     code, log = run('generate', '--project', fresh('s-invalid'), '--config',
                     _write(base / 'bad.yaml', config_text(dict(fx, roles=['boss'], **{'test.kind': 'sometimes'}))))
     expect('invalid config was not rejected with every error', code == 1 and 'boss' in log and 'sometimes' in log, log)
@@ -337,6 +553,63 @@ def scenarios(base):
     draft = collab.parse_yaml(log.split('\n', 1)[1])
     expect('draft is not a parseable solo config', code == 0 and draft.get('roles') == ['develop']
            and draft.get('project.name') == 'x', log)
+    refs = '\n'.join('a' * 40 + '\trefs/tags/' + name for name in
+                     ('collab/v2.9.0', 'collab/v2.10.0', 'collab/v3.0.0-rc1', 'collab/v3.0.0^{}',
+                      'v88.0.0', 'other/v99.0.0', 'collab-extra/v4.0.0'))
+    expect('wrong stable tag', shared.release('collab', refs)[0] == 'collab/v2.10.0')
+    try:
+        shared.release('collab', '')
+        fail('no tags silently accepted')
+    except collab.CollabError:
+        pass
+
+    # Use a disposable consumer. Verify the two layers together and keep the real skill untouched.
+    p = fresh('s-update')
+    run('generate', '--project', p, '--config', cfg_file)
+    target = p / '.agents/skills/collab'
+    collab.install_vendor(target, other_skill)
+    agents = p / 'AGENTS.md'
+    original = re.sub(r' source_sha=[0-9a-f]{12}', '', collab.read(agents)) + 'User note\n'
+    _write(agents, original)
+
+    def upgrade(*args):
+        proc = subprocess.run([sys.executable, '-B', str(target / 'scripts/update.py'),
+                               '--source', str(ROOT), '--project', str(p), *args],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return proc.returncode, proc.stdout
+
+    before = collab.inventory(p)
+    code, log = upgrade()
+    expect('preview wrote files', code == 0 and collab.inventory(p) == before and 'dry run' in log, log)
+    with tempfile.TemporaryDirectory() as links:
+        link = pathlib.Path(links) / 'collab'
+        try:
+            link.symlink_to(target.resolve(), target_is_directory=True)
+        except OSError:
+            print('  symlink scenario skipped: symlink creation unavailable')
+        else:
+            code, log = upgrade('--target', str(link), '--apply', '--replace-copy')
+            expect('updated through symlink', code == 2 and link.is_symlink()
+                   and collab.inventory(p) == before, log)
+            code, log = upgrade('--target', str(link), '--apply', '--relink')
+            expect('isolated symlink upgrade failed', code == 0 and link.is_symlink()
+                   and link.resolve() != target.resolve() and collab.inventory(target) != collab.inventory(link.resolve())
+                   and collab.read(target / 'references/options.md') == 'New guidance', log)
+    _write(agents, original)
+    extra = _write(target / 'custom.txt', 'user file')
+    code, log = upgrade('--apply')
+    expect('updated modified installation', code == 2 and extra.exists() and collab.read(agents) == original, log)
+    code, log = upgrade('--apply', '--replace-copy')
+    expect('combined update failed', code == 0 and 'source_sha=' in collab.read(agents)
+           and collab.read(agents).endswith('User note\n') and 'backup:' in log
+           and collab.inventory(target) == collab.package_inventory(ROOT), log)
+    code, log = upgrade('--apply')
+    expect('repeated update not clean', code == 0 and 'skill differences: none' in log
+           and 'nothing to fix' in log and 'dry run' not in log, log)
+    script = target / 'scripts/collab.py'
+    _write(script, collab.read(script).replace(f"VERSION = '{collab.VERSION}'", "VERSION = '99.0.0'"))
+    code, log = upgrade('--apply', '--replace-copy')
+    expect('skill downgrade allowed', code == 3 and collab.vendored_version(target) == '99.0.0', log)
     print('  done')
 
 

@@ -8,6 +8,12 @@ Talk to the user in {{lang.comm}}. Write documents and logs in {{lang.doc}}; kee
 
 ## Before you start
 
+Answer read-only questions, explanations, analysis and reviews directly. Leave files, logs and commits untouched. Follow the steps below for changes and requested report files.
+
+For a typo or formatting fix with no behavior change or handoff, skip the full workflow and automatic relay. Read only the target passage, relevant diffs and log and commit rules. Still confirm ownership, identity and time, check the working tree, verify edits and links, log briefly and follow commit rules. Use the full workflow if scope grows or is unclear.
+
+For all other changes follow these steps.
+
 1. **Pick your role**: the roles in this project are {{roles.list}}<!-- @if !role.product || !role.design || !role.develop || !role.test --> (roles not listed do not take part)<!-- @end -->; the chain is {{roles.chain}}. If the user does not name a role, infer it from the task: {{roles.infer}}. If you cannot tell, ask.
 <!-- @if scope.project -->
 2. **Find the docs**: all project documents live in `{{doc.root}}`.
@@ -20,41 +26,42 @@ Talk to the user in {{lang.comm}}. Write documents and logs in {{lang.doc}}; kee
 <!-- @end -->
 3. **Read the current state**: read the `README.md` at that level<!-- @if milestones -->, `milestones/README.md`, and the current milestone's `README.md`<!-- @end -->. Skip any that do not exist.
 4. **Get your identity and the time**: run `git config user.name`, `git branch --show-current`, and `TZ={{log.timezone}} date '+%Y-%m-%d %H:%M'`; you need them for logs and reports. Never guess the time.
+5. <!-- @if role.test -->As Tester, derive cases from requirements before reviewing diffs. <!-- @end -->Before editing, check `git status --short` and relevant diffs against the latest task log, owner and next action. If Git is unavailable, record that and skip Git operations.
 
 ## Steps
 
-A **step** is one user request completed, or one handoff point between roles reached, whichever comes first. Write the log<!-- @if git.commit --> and commit<!-- @end --> at the end of each step; several edits within a step do not get separate logs<!-- @if git.commit --> or commits<!-- @end -->.
+A **step** ends when a change request is complete or work reaches a handoff. Log it using the rules below. Minor fixes allow a short entry. On a blocker record the state, stop automatic handoffs and leave changes uncommitted.
 
 <!-- @if roles.multi && !relay.auto -->
 When one AI covers several roles, stop after finishing a step in one role and say who it goes to and what is handed over; continue in the next role only once the user agrees.
 <!-- @end -->
 <!-- @if roles.multi && relay.auto -->
-When one AI covers several roles, continue in the next role right after finishing a step, until the chain is done or the user needs to decide something. Each role's work still gets its own log<!-- @if git.commit --> and its own commit<!-- @end -->.
+When one AI covers several roles, continue in the next role right after finishing a step, until done, blocked, awaiting a decision or after two failed fixes for the same issue. Each role's work still gets its own log<!-- @if git.commit --> and its own commit when eligible<!-- @end -->.
 <!-- @end -->
 
 ## Hard rules
 
-- Only write files within your current role's scope. If a document owned by someone else has a problem, record it in your own log and hand it over; do not fix it yourself.
+- Respect role ownership. Log any necessary cross-role link, rename or typo fixes. Hand semantic changes to the owner and ask the user about requirement choices.
 <!-- @if test.self_check -->
-- The Developer writes unit tests and may run the ones they wrote or changed as a self-check<!-- @if !has.unit_cmd --> (until a run command is configured, write them but do not run them)<!-- @end -->. Formal test runs, test reports, and re-tests belong to the Tester<!-- @if test.e2e -->; the Developer does not run E2E tests<!-- @end -->.
+- The Developer writes unit tests and may run affected existing and new unit tests as a self-check. Formal test runs, test reports, and re-tests belong to the Tester<!-- @if test.e2e -->; the Developer does not run E2E tests<!-- @end -->.
 <!-- @end -->
 <!-- @if role.develop && role.test && test.unit && !test.self_check -->
-- The Developer writes unit tests but **does not run any tests**; the Tester runs them. The Developer only runs lint, type checks, and builds.
+- The Developer writes unit tests but **does not run any tests**; the Tester runs them. The Developer only runs configured developer checks.
 <!-- @end -->
 <!-- @if role.develop && role.test && !test.unit -->
-- The Developer **does not run any tests**; testing belongs to the Tester. The Developer only runs lint, type checks, and builds.
+- The Developer **does not run any tests**; testing belongs to the Tester. The Developer only runs configured developer checks.
 <!-- @end -->
 <!-- @if role.develop && !role.test && test.unit -->
 - The Developer writes unit tests and runs only the ones related to the change<!-- @if !has.unit_cmd --> (until a run command is configured, write them but do not run them)<!-- @end -->.
 <!-- @end -->
 <!-- @if role.test && test.e2e -->
-- The Tester writes and runs E2E tests.
+- The Tester writes E2E tests and runs them once a command is configured.
 <!-- @end -->
 <!-- @if role.develop && !role.test && test.e2e -->
 - The Developer writes and runs E2E tests, covering critical paths only<!-- @if !has.e2e_cmd --> (until a run command is configured, write them but do not run them)<!-- @end -->.
 <!-- @end -->
 <!-- @if test.any -->
-- Tests run incrementally only; never run the full suite unless the user explicitly asks.<!-- @if has.exclude --> Do not write tests for `{{test.exclude}}`.<!-- @end -->
+- Run only configured tests, scoped by impact. Full runs require an explicit user request.<!-- @if has.exclude --> Do not write tests for `{{test.exclude}}`.<!-- @end -->
 <!-- @end -->
 <!-- @if milestones -->
 - Root-level documents describe only the current final state and never link to milestones. Archived milestones are never edited and are not a current source of truth.
@@ -63,13 +70,14 @@ When one AI covers several roles, continue in the next role right after finishin
 <!-- @end -->
 - Work on the current branch. Do not switch or create branches on your own.
 <!-- @if git.commit -->
-- Commit on your own once a step is done<!-- @if role.develop && has.checks --> and the developer checks pass<!-- @end -->, **with the step's log in the same commit as the work**. **Always ask the user before pushing.**
+- Auto-commit only this step and its log after this role's required checks pass. With prior staged work, inseparable edits or missing checks for this step, leave changes uncommitted and explain why. Ask before pushing.
+- <!-- @if git.ai_attribution -->Credit the current AI tool once in automatic commits.<!-- @else -->Omit AI generation notices and AI co-author credits from automatic commits.<!-- @end -->
 - Commit structural changes (move, rename, split, merge; no behavior change) separately from behavioral changes (features, bug fixes); the log goes with the last commit.
 <!-- @else -->
 - Do not commit; leave the changes and the log for the user to commit together. Do not push.
 <!-- @end -->
 
-## Read before you act
+## Read as needed for the full workflow
 
 | When you are about to… | Read first |
 | --- | --- |
@@ -95,25 +103,25 @@ When one AI covers several roles, continue in the next role right after finishin
 
 ## Final checklist
 
-- [ ] Nothing was written outside the current role's scope.
+- [ ] Checked ownership, necessary sync edits and task status.
 <!-- @if role.develop && role.test && !test.self_check -->
-- [ ] The Developer did not run any tests<!-- @if has.checks -->; developer checks passed<!-- @end -->.
+- [ ] The Developer did not run any tests<!-- @if has.checks -->; developer check results recorded<!-- @end -->.
 <!-- @end -->
 <!-- @if test.self_check -->
-- [ ] The Developer ran only self-check unit tests<!-- @if has.checks -->; developer checks passed<!-- @end -->.
+- [ ] The Developer recorded the scope and outcome of self-checks<!-- @if has.checks -->; developer check results recorded<!-- @end -->.
 <!-- @end -->
 <!-- @if role.develop -->
-- [ ] If the public contract changed, `api-contract.md` was updated in the same commit.
+- [ ] If the public contract changed, `api-contract.md` was updated alongside the code.
 <!-- @end -->
-- [ ] The log is written<!-- @if log.merge --> (appended when a log on the same topic exists)<!-- @end -->, with the time taken from `date`.
+- [ ] The log is written<!-- @if log.merge --> (appended when you already have a log on the same topic)<!-- @end -->, with the time taken from `date`.
 <!-- @if git.commit -->
-- [ ] The work and the log are in the same commit; nothing was pushed.
+- [ ] Verified the commit scope or explained why no commit was made. Nothing was pushed.
 <!-- @else -->
 - [ ] Nothing was committed or pushed.
 <!-- @end -->
 <!-- collab:generated END -->
 
-<!-- collab:config BEGIN: collaboration config; collab generates the rules above from it. -->
+<!-- collab:config BEGIN config_sha={{config_sha}}: collaboration config; collab generates the rules above from it. -->
 ## Collaboration config
 
 Edit the values below, then ask the AI to regenerate with collab. Leave a value empty for "none". Regeneration rewrites this block from the template, so put your own notes under "Project notes".
@@ -121,29 +129,29 @@ Edit the values below, then ask the AI to regenerate with collab. Leave a value 
 ```yaml
 version: {{y:version}}
 
-# Project; coding_rules is the path to existing coding standards
+# coding_rules takes a path
 project.name: {{y:project.name}}
 project.summary: {{y:project.summary}}
 project.stack: {{y:project.stack}}
 project.coding_rules: {{y:project.coding_rules}}
 
-# Language: lang.doc is zh-CN / en / another language name; lang.filename (zh / en) applies to zh-CN only
+# lang.filename for zh-CN only: zh / en
 lang.comm: {{y:lang.comm}}
 lang.doc: {{y:lang.doc}}
 lang.filename: {{y:lang.filename}}
 
-# Roles: product / design / develop / test; relay is ask (stop at handoffs) or auto (continue in the next role)
+# roles: product / design / develop / test, relay: ask / auto
 roles: {{y:roles}}
 relay: {{y:relay}}
 
-# Docs: doc.scope is project / module / both; module_map lines are "directory | kind | UI yes/no"
+# scope: project / module / both, module_map: directory | kind | UI yes/no
 doc.scope: {{y:doc.scope}}
 doc.root: {{y:doc.root}}
 doc.module_dir: {{y:doc.module_dir}}
 doc.module_map: {{y:doc.module_map}}
 milestones: {{y:milestones}}
 
-# Tests: test.kind is none / unit / e2e / unit+e2e; dev_self_check: may the Developer self-check unit tests when there is a Tester
+# kind: none / unit / e2e / unit+e2e, dev_self_check allows unit self-checks
 test.kind: {{y:test.kind}}
 test.dev_self_check: {{y:test.dev_self_check}}
 test.unit_location: {{y:test.unit_location}}
@@ -154,18 +162,18 @@ test.e2e_tool: {{y:test.e2e_tool}}
 test.e2e_cmd: {{y:test.e2e_cmd}}
 test.exclude: {{y:test.exclude}}
 
-# Developer check commands
 check.lint: {{y:check.lint}}
 check.type: {{y:check.type}}
 check.build: {{y:check.build}}
 
-# Logs and commits: log.granularity is step / merge; git.commit is auto (AI commits) / manual (user commits)
+# granularity: step / merge, commit: auto / manual
 log.granularity: {{y:log.granularity}}
 log.timezone: {{y:log.timezone}}
 git.commit: {{y:git.commit}}
+git.ai_attribution: {{y:git.ai_attribution}}
 git.convention: {{y:git.convention}}
 
-# Other: comments is none / jsdoc / path to a standard; shims may list CLAUDE.md, GEMINI.md; vendor is where to keep a copy of collab
+# comments: none / jsdoc / path, shims: CLAUDE.md / GEMINI.md, vendor takes a directory
 comments: {{y:comments}}
 agents_dir: {{y:agents_dir}}
 shims: {{y:shims}}

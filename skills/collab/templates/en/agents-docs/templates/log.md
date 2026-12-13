@@ -9,6 +9,7 @@ One log per step. File name `YYYY-MM-DD-HHmm-<author>-<topic>.md`.
 - Role: <role>
 - Author: <git config user.name>
 - Branch: <git branch --show-current>
+- Status: <state | completed work and evidence | pending work or blocker | next owner and action>
 - Time: YYYY-MM-DD HH:mm
 <!-- @if has.module -->
 - Module: `<module path>`
@@ -55,6 +56,7 @@ Merged. File name `YYYY-MM-DD-<author>-<topic>.md`. Write the header once, appen
 ## YYYY-MM-DD HH:mm <step summary>
 
 - Branch: <git branch --show-current>
+- Status: <state | completed work and evidence | pending work or blocker | next owner and action>
 
 ### Process
 

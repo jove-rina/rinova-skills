@@ -4,14 +4,18 @@ Below, "doc root" means {{doc.base}}.
 
 ## Wrapping up a step
 
-A "step" is defined in AGENTS.md: one user request completed, or one handoff point reached, whichever comes first.
+Use the step definition in AGENTS.md.
 
-<!-- @if role.develop && (has.checks || (test.self_check && has.unit_cmd) || (!role.test && test.any)) -->
-1. **Check**: the Developer <!-- @if has.checks -->runs lint, type check, and build<!-- @end --><!-- @if has.checks && ((test.self_check && has.unit_cmd) || (!role.test && test.any)) --> and <!-- @end --><!-- @if test.self_check && has.unit_cmd -->runs their own unit tests as a self-check<!-- @end --><!-- @if !role.test && test.any -->runs the tests related to the change<!-- @end --><!-- @if role.test && !test.self_check -->, but no tests<!-- @end -->. Documentation-only work needs no checks.
+Skip read-only requests. For tiny nonbehavioral edits without a handoff, append time, files and result to your log on the same topic or create a brief entry. For other changes and handoffs follow the granularity rules below.
+
+<!-- @if role.develop && (has.checks || test.self_check || (!role.test && test.any)) -->
+1. **Check** the configured items allowed for this role by the workflow. Record reasons for omissions. For docs alone verify content and links.
 <!-- @end -->
-2. **Write the log**: create<!-- @if log.merge --> or append to<!-- @end --> the log; the format is below.
+2. **Log** the step using the appropriate format below.
 <!-- @if git.commit -->
-3. **Commit**: the log goes in the same commit as the work. Commit structural and behavioral changes separately; the log goes with the last commit. Commit messages follow {{git.convention}}.
+3. **Commit** after this role's required checks pass and blockers clear. Review `git diff` and `git diff --cached`. Preserve prior staged work or inseparable edits and explain why you stopped. Never stage unrelated files or reset user changes. Commit only this step, separating structure from behavior and including the log in the final commit. Follow {{git.convention}}.
+   <!-- @if git.ai_attribution -->Use the current tool’s standard credit. Skip manual insertion if the tool adds it. Without a standard format, use `Generated with <actual tool name>`. Never invent a co-author or email.<!-- @else -->Omit AI notices such as `Generated with` and AI `Co-Authored-By` trailers. Preserve human co-authors. If the tool is known to force attribution, pause before committing and notify the user.<!-- @end -->
+   Check the message with `git log -1 --format=%B` after committing. Report mismatches and never rewrite commits without consent.
 4. **Ask the user before pushing**; never push without consent.
 
 Logs do not record commit hashes; to find the commits behind a log, run `git log --oneline -- <log file>`.
@@ -40,6 +44,11 @@ Other rules:
 
 ## Granularity
 
+These rules apply to full logs. Match author, role and topic. Never append to another author’s log.
+
+<!-- @if !roles.multi -->
+For a single role, combine goal, work, files, verification and status into one paragraph. Omit empty sections.
+<!-- @end -->
 <!-- @if log.step -->
 **One log per step**: start a new log for every finished step.
 <!-- @end -->
@@ -66,7 +75,7 @@ Other rules:
 
 ## Contents
 
-Use the [log template](templates/log.md). Every log includes:
+Use the [log template](templates/log.md). Every full log includes:
 
 - Role, author, branch (on a detached HEAD, use `git rev-parse --short HEAD`), time<!-- @if has.module -->, module<!-- @end --><!-- @if milestones -->, milestone<!-- @end -->;
 - Process, changed files<!-- @if role.develop --> (the downstream role uses them as the incremental scope)<!-- @end --><!-- @if has.checks -->, check results<!-- @end --><!-- @if test.self_check -->, self-check results<!-- @end --><!-- @if !role.test && test.any -->, test results<!-- @end -->;

@@ -17,26 +17,32 @@
 | `references/generate.zh-CN.md` | collab.py 实现的生成规则：模板、产物、条件、占位符、标记与哈希、步骤、自检；也是手工生成的步骤 |
 | `templates/zh-CN/`、`templates/en/` | 两套模板：`AGENTS.template.md` 和协议细则模板 `agents-docs/` |
 | `scripts/collab.py` | 安装时使用的生成脚本（Python 3.8+，只用标准库） |
+| `references/evaluation.zh-CN.md` | 维护者在隔离项目中评测 AI 实际行为的任务与判据 |
+| `scripts/update.py`、[升级指南](references/upgrade.zh-CN.md) | 只查询 `collab/vX.Y.Z` 正式标签、更新安装副本和项目协议，默认预览 |
 | `scripts/verify.py` | 只给维护者用：检查模板、参考文档和生成脚本 |
 
 每份参考文档都有内容相同的英文版（去掉 `.zh-CN` 后缀）。
 
 ## 生成脚本
 
-执行 `python3 <本 skill>/scripts/collab.py <命令> --project <项目根目录>`：
+旧项目即使版本相同也可能缺少配置摘要。体检时如实报告，获准重新生成后再修复。每次重新生成其他语言的协议都要翻译正文，保留 YAML 和标记，执行 `stamp` 后用 `check` 复核。
+
+执行 `python3 <本 skill>/scripts/collab.py <命令> ...`。仅 `generate`、`check` 和 `stamp` 接受 `--project`：
 
 | 命令 | 作用 |
 | --- | --- |
-| `draft --preset solo\|dev-test\|team --lang <语言> [--set key=value ...]` | 输出配置草稿（YAML），补全后给用户确认 |
-| `generate [--config <文件>] [--existing merge\|overwrite] [--dry-run] [--force] [--prune]` | 生成 AGENTS.md、协议细则、shim 和 skill 副本。不带 `--config` 时读取 AGENTS.md 里的配置块 |
-| `check` | 体检已安装的协议，不做任何修改 |
-| `stamp [文件]` | 生成的文件翻译后，重新计算哈希 |
+| `draft --preset solo\|dev-test\|team --lang <语言> [--set key=value ...]` | 输出配置草稿（YAML），补全后向用户确认关键选择 |
+| `generate --project <项目根目录> [--config <文件>] [--existing merge\|overwrite] [--dry-run] [--replace-vendor] [--force] [--prune]` | 生成 AGENTS.md、协议细则、shim 和 skill 副本。不带 `--config` 时读取 AGENTS.md 里的配置块 |
+| `check --project <项目根目录>` | 体检已安装的协议，不做任何修改 |
+| `stamp --project <项目根目录> [文件]` | 翻译后重算正文哈希，保留生成时的配置摘要 |
 
 退出码：`0` 完成；`1` 配置或用法有误（会列出全部问题），或体检发现问题；`2` 有冲突，什么都没写；`3` 项目由更新版本的 collab 生成；`4` 模板有缺陷。
 
-没有 `--force` 时，脚本不会覆盖被手改过的文件或不是它生成的文件；没有 `--prune` 时，不会删除任何文件。这两个参数都要用户同意后才能加。没有 Python 时，按 `references/generate.zh-CN.md` 手工生成。
+仅替换已识别的内置副本用 `--replace-vendor`，须先征得同意。覆盖全部冲突用 `--force`，清理过期文件用 `--prune`，两者都须用户同意。副本清单缺失或内容变化时先展示差异，说明强制刷新会替换整个副本。标记损坏或合并后超限时保留用户内容并报告。没有 Python 时按 `references/generate.zh-CN.md` 手工生成。
 
 ## 先判断要做什么
+
+用户要求查询最新版或「升级 collab」时，先按[升级指南](references/upgrade.zh-CN.md)确认安装来源和范围。查询版本只运行 `scripts/update.py --latest`。升级先预览，按授权更新安装副本和目标项目。只在此流程中允许更新指定的 Skill 安装位置。其他操作保持离线。同版本也通过 `check` 核对内容，缺少或不匹配的摘要经同意后重新生成。
 
 读目标项目根目录的 `AGENTS.md`：
 
@@ -59,7 +65,7 @@
    - 有没有 `.claude/` 或 `.gemini/`（有就建议对应的 shim）；
    - 已有文档是否符合本协议的结构。
 3. **处理原有 AGENTS.md**（有的话）：问用户「并入『项目补充』（默认）」还是「覆盖」。
-4. **访谈**：先问预设和文档语言，再执行 `draft` 输出到项目外的临时文件，填上探测到的值，把整份草稿一次列给用户。「必问」项逐项确认，其余项可以整体采用默认值。
+4. **访谈**：确认预设和文档语言，用 `draft` 在项目外生成草稿并填入探测值。按访谈指南一次确认关键决策和缺失项，按需展示完整 YAML。
 5. **生成**：`generate --config <文件>`（第 3 步适用时加 `--existing merge|overwrite`）。退出码为 2 时，把冲突和差异给用户看；用户同意后才加 `--force` 重跑。
 6. **合并冲突**：选了并入的，列出原有内容（现在位于「项目补充」）与协议冲突的地方，请用户逐条取舍，只按用户的决定修改「项目补充」。
 7. **其他语言**：翻译生成的文件（结构、代码标识、文件名、标记注释保持不变），然后执行 `stamp`。
@@ -76,8 +82,8 @@
 
 ## 升级
 
-- **从旧版 collab 升级**：执行 `generate`。脚本读取配置，用默认值补齐本版本新增的配置项（以 `note:` 输出），然后重新生成。把补齐的默认值列给用户确认，并根据生成文件的差异说明规则变化。
-- **从 project-role 1.x 升级**：按 `references/options.zh-CN.md`「从 project-role 升级」把旧配置块转换成 YAML 配置（先用 `draft` 拿到全部配置项），连同 2.0 新增的配置项一起给用户确认，然后执行 `generate --config <文件>`。旧的细则文件会被覆盖；不再产出的文件标为 obsolete，经同意后用 `--prune` 删除。向用户说明那里列出的 2.0 行为变化。
+- **从旧版 collab 升级**：先执行 `generate --dry-run`，按 `references/options.zh-CN.md`「升级到 3.0」说明规则变化和补齐的默认值，保留已有选择。核对冲突后执行 `generate`。
+- **从 project-role 1.x 升级**：按 `references/options.zh-CN.md`「从 project-role 升级」把旧配置块转换成 YAML 配置（先用 `draft` 拿到全部配置项），连同 2.0 新增的配置项一起给用户确认，然后执行 `generate --config <文件>`。旧的细则文件会被覆盖；不再产出的文件标为 obsolete，经同意后用 `--prune` 删除。向用户说明那里列出的 2.0 和 3.0 行为变化。
 
 ## 体检
 
@@ -85,7 +91,7 @@
 
 ## 安装器自身的约束
 
-- 只写 `AGENTS.md`、协议细则目录、配置中的 shim（只在不存在时新建，不改已有文件）和 `vendor` 目录。不替项目创建需求文档、`README.md` 等项目文档，不建空目录。
+- 除上述 Skill 更新流程外，只写 `AGENTS.md`、协议细则目录、配置中的 shim（只在不存在时新建，不改已有文件）和 `vendor` 目录。不替项目创建需求文档、`README.md` 等项目文档，不建空目录。
 - 除了安装第 6 步按用户决定修改，不改「项目补充」；不改其他 AI 工具的规则文件。
 - 临时配置文件放在项目外，用完删除。
 - 与用户沟通使用配置中的沟通语言；还没有配置时，用用户正在使用的语言。

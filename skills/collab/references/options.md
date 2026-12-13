@@ -6,7 +6,7 @@ Use this document to interview the user when installing or changing the config. 
 
 ## Presets
 
-Start from a preset, then adjust single options. All presets use `relay: ask`, `log.granularity: merge`, `git.commit: auto`, and `test.dev_self_check: true`.
+All presets default to `relay: ask`, `log.granularity: merge` and `test.dev_self_check: true`. Only `solo` defaults to auto-commit. Both `dev-test` and `team` use manual commits.
 
 | Preset | Roles | Milestones | Fits |
 | --- | --- | --- | --- |
@@ -19,8 +19,8 @@ Start from a preset, then adjust single options. All presets use `relay: ask`, `
 1. **Probe first, then ask**: look at what the repository already has (layout, `package.json` / `pyproject.toml` / `go.mod` / `Makefile`, test framework, lint config, commitlint, any existing AGENTS.md and `docs/`, `.claude/` and `.gemini/`, `git config user.name`) and use it to fill in defaults.
 2. **Preset and document language first**: they select the defaults and the templates.
 3. **Draft**: run `collab.py draft --preset <preset> --lang <lang>` into a temporary file outside the project, and fill in the probed values (edit the file, or pass `--set key=value`).
-4. **Show one draft**: present the whole draft at once. Confirm each item marked **Ask** one by one; show the probed value for items marked Confirm; everything else keeps its default, listed for the user to review. Use a question tool if one is available; otherwise ask in plain text.
-5. **Nothing probed and no default** (commands, for example): ask the user. If the user does not know either, leave the value empty and the corresponding content is dropped. Never make up commands.
+4. **Confirm a summary** covering Ask items, handoffs, commit mode, AI attribution for automatic commits (off by default), milestones, commands and output paths. Bundle known choices and ask about gaps or conflicts. Show full YAML on request.
+5. **Missing commands**. Leave unresolved commands empty after asking. Record unrun checks and never guess commands.
 
 ## Config format
 
@@ -58,7 +58,7 @@ check.build:
 | `doc.module_map` | Module map | lines of `<directory> \| <kind> \| yes/no` (has UI) | drafted from the layout | **Ask** when module or both |
 | `milestones` | Use milestones | `true` / `false` | per preset | Confirm |
 | `test.kind` | Testing | `none` / `unit` / `e2e` / `unit+e2e` | `unit` if a test framework is found, otherwise `none` | **Ask** |
-| `test.dev_self_check` | With a Tester, the Developer may run the unit tests they wrote or changed as a self-check | `true` / `false` | `true` | Confirm when Developer, Tester, and unit tests are all on |
+| `test.dev_self_check` | With a Tester, the Developer may run affected existing and new unit tests as a self-check | `true` / `false` | `true` | Confirm when Developer, Tester, and unit tests are all on |
 | `test.unit_location` | Unit test location and naming | e.g. next to the source `*.test.ts`; `__tests__/` in the module | probed from existing tests | Confirm when unit tests are on |
 | `test.unit_cmd` | Incremental unit test command (only tests related to the change) | command / empty | inferred from the framework | Confirm when unit tests are on |
 | `test.unit_full_cmd` | Full unit test command | command / empty | e.g. the `test` script in `package.json` | Confirm when unit tests are on |
@@ -71,7 +71,8 @@ check.build:
 | `check.build` | Build command | command / empty | probed | Confirm when there is a Developer |
 | `log.granularity` | Log granularity | `step` / `merge` | `merge` | **Ask** |
 | `log.timezone` | Log time zone | time zone name | the machine's time zone | — |
-| `git.commit` | Whether the AI commits on its own | `auto` / `manual` | `auto` | Confirm |
+| `git.commit` | Whether the AI commits on its own | `auto` / `manual` | `manual` (`auto` for solo) | Confirm |
+| `git.ai_attribution` | Include AI attribution in automatic commit messages | `true` / `false` | `false` | For automatic commits, enable only on explicit opt-in |
 | `git.convention` | Commit message convention | text | follow commitlint config if present, otherwise Conventional Commits | Confirm |
 | `comments` | Code comment standard | `none` / `jsdoc` / path to a project file | `none` | — |
 | `agents_dir` | Protocol docs directory | path | `docs/agents/` | — |
@@ -90,7 +91,7 @@ check.build:
 
 - The chain is **PM → Designer → Developer → Tester**. The selected roles form the chain in this order; unselected steps are skipped.
 - With a single role, handoff and boundary rules shrink, but write scopes and logging still apply.
-- `relay` matters when one AI covers several roles in a session. `ask` (default): after a step in one role, stop and say who it goes to; continue in the next role only once the user agrees. `auto`: continue in the next role right away until the chain is done.
+- `relay` matters when one AI covers several roles in a session. `ask` (default): after a step in one role, stop and say who it goes to; continue in the next role only once the user agrees. `auto`: continue in the next role right away until the chain is done. Stop on blockers, decisions or two failed fixes for one issue. Preserve the working state.
 
 ### Doc scope `doc.scope`
 
@@ -103,15 +104,15 @@ check.build:
 ### Testing `test.*`
 
 - `none`: no testing rules appear in the output. With a Tester, the Tester verifies changes manually against the acceptance criteria and writes reports.
-- With a Tester, the Tester owns formal test runs, test reports, and re-tests, and writes and runs E2E tests. The Developer writes unit tests:
-  - `test.dev_self_check: true` (default): the Developer may run the unit tests they wrote or changed with the incremental command, as a self-check. The results go into the developer log, not the test report.
+- With a Tester, the Tester owns formal test runs, test reports, and re-tests, and writes and runs E2E tests. The Developer writes unit tests. The Tester writes them when there is no Developer.
+  - `test.dev_self_check: true` (default): the Developer may run affected existing and new unit tests with a configured incremental command, as a self-check. The results go into the developer log, not the test report.
   - `test.dev_self_check: false`: the Developer runs no tests at all.
 - Without a Tester: the Developer writes and runs unit tests, and also writes and runs E2E tests if enabled.
-- Tests run incrementally; the full command is used only when the user explicitly asks.
+- Use configured incremental commands. Follow transitive dependencies for shared changes. Ask about full coverage if impact is unclear. Record baseline, working tree, tested files and related logs per round. Mark missing required checks unverified.
 
 ### Steps, logs, and commits
 
-- A **step** is one user request completed, or one handoff point between roles reached, whichever comes first. Each step ends with a log and, with `git.commit: auto`, a commit.
+- A **step** ends at completion of a change request or at handoff. Record state, evidence, remaining work or blocker, next owner and action at handoff or interruption. Reconcile recent logs with actual changes when resuming.
 - `log.granularity`:
 
   | Value | Meaning |
@@ -119,25 +120,30 @@ check.build:
   | step | Start a new log for every finished step |
   | merge | Work by the same role on the same topic (same task, defect, or feature) goes into one log, with a section appended per step; the AI first looks for an existing log with the same topic in the file name |
 
-- `git.commit: auto`: the log goes into the same commit as the step's work, and logs record no commit hashes (`git log -- <log file>` finds them). `manual`: the AI does not commit; the user commits the work and the log together.
+- `git.commit: auto`: the log goes into the same commit as the step's work, and logs record no commit hashes (`git log -- <log file>` finds them). `manual`: the AI does not commit; the user commits the work and the log together. Check staged and working diffs first. Skip auto-commit for prior staged files, inseparable changes, blockers or missing required checks.
+- `git.ai_attribution` applies only to automatic commit messages. All presets and older configs missing this key default to off. Past commits do not imply consent. When enabled, use the current tool’s actual attribution once. This setting leaves Git identity, human co-authors, tool settings and commit history untouched.
 
 ### Shims `shims` and vendoring `vendor`
 
 - Some tools read `CLAUDE.md` or `GEMINI.md` instead of AGENTS.md. A shim is a two-line file whose content imports AGENTS.md (`@AGENTS.md`). Shims are created only when the file does not exist; an existing file is never modified, and the AI asks the user to add the import line instead.
-- `vendor` copies this skill (without `scripts/verify.py`) to `<vendor>collab/`, so teammates without the skill can still regenerate. Every `generate` refreshes the copy. Clearing `vendor` does not delete an existing copy.
+- `vendor` copies this skill (without `scripts/verify.py`) to `<vendor>collab/`, so teammates without the skill can still regenerate. External refresh checks the manifest. Missing inventories and local edits require consent to replace the whole copy. Clearing `vendor` does not delete an existing copy.
 
 ## Non-configurable protocol core
 
 These rules are what the protocol rests on; there is no switch for them:
 
-- Each role writes only within its own scope. If a document owned by someone else has a problem, record it in your own log and hand it over; do not fix it yourself.
-- With a Tester, formal test runs, test reports, and re-tests belong to the Tester; the Developer runs at most the self-check that `test.dev_self_check` allows, plus lint, type checks, and builds.
+- Respect ownership. Log necessary cross-role corrections to links, names and typos. Hand semantic changes to the owner and ask the user about requirement choices.
+- With a Tester, formal test runs, test reports, and re-tests belong to the Tester; the Developer runs at most the self-check that `test.dev_self_check` allows, plus configured developer checks.
 - Testing is incremental only, unless the user explicitly asks for a full run.
 - Pushing always requires the user's consent. Work on the current branch; never switch or create branches on your own.
 - Structural changes (move, rename, split, merge; no behavior change) and behavioral changes (features, bug fixes) are committed separately.
 - With milestones on: root-level documents describe only the current final state and never link to milestones; archived milestones are never edited and are not a current source of truth.
-- Every step is logged. When the AI commits on its own, the log goes into the same commit as the work.
+- Read-only requests leave files, logs and commits untouched. Tiny nonbehavioral edits without a handoff allow brief entries. Log other changes and handoffs in full. Include the log with the work when auto-committing.
 - Folder names are in English; log file names use only lowercase letters, digits, and `-`.
+
+## Upgrading to 3.0
+
+Preserve existing settings including explicit `git.commit`. A missing value defaults to `manual`. Explain read-only and minor edit exceptions, single-paragraph solo logs, limited sync edits, impact-based self-checks, independent acceptance, resumption records and relay stop conditions. Review local differences before replacing an older copy without an inventory. Existing project docs and historical logs need no migration.
 
 ## Upgrading from project-role
 

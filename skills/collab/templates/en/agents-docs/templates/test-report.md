@@ -18,15 +18,30 @@ Write to `test/reports/YYYY-MM-DD-topic.md`.
 
 ## Round N (YYYY-MM-DD)
 
-- Version under test: <git rev-parse --short HEAD at the time of the run>
+- Acceptance mode: separate context / same session
+- Baseline: <git rev-parse --short HEAD or no baseline>
+- Tested tree: <clean or summary of staged, unstaged and untracked changes>
+- Tested files and related logs: <paths>
+- Direct and indirect impact: <callers, modules and user journeys>
+- Actual coverage: <verified paths>
+- Gaps and reasons: <paths and limitations>
+- Residual risks: <impact and follow-up>
 
 | Type | Command / case | Result |
 | --- | --- | --- |
 <!-- @if test.unit -->
+<!-- @if has.unit_cmd -->
 | Unit tests | `{{test.unit_cmd}} ...` | passed N / failed N |
+<!-- @else -->
+| Unit tests | No command configured | Not run |
+<!-- @end -->
 <!-- @end -->
 <!-- @if test.e2e -->
+<!-- @if has.e2e_cmd -->
 | E2E | Case ID | pass / fail / skipped: reason |
+<!-- @else -->
+| E2E | No command configured | Not run |
+<!-- @end -->
 <!-- @end -->
 <!-- @if !test.any -->
 | Manual check | Acceptance item | pass / fail |
@@ -34,12 +49,12 @@ Write to `test/reports/YYYY-MM-DD-topic.md`.
 
 ### Defects
 
-| Severity | Description | Status |
-| --- | --- | --- |
+| ID | Severity | Description | Status | Failed rechecks in a row (N/2) | Evidence |
+| --- | --- | --- | --- | --- | --- |
 
 ## Verdict
 
-pass / pass with conditions / fail
+pass / pass with conditions / fail / unverified
 ```
 
 - Scope defaults to incremental; a full run must state who asked for it.

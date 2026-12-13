@@ -18,10 +18,12 @@ import os
 import pathlib
 import posixpath
 import re
-import shutil
 import sys
 
-VERSION = '2.0.0'
+sys.dont_write_bytecode = True
+import skill_update as shared  # noqa: E402
+
+VERSION = '3.0.0'
 SOURCE = 'https://github.com/rina-coding/rinova-skills'
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TPL = ROOT / 'templates'
@@ -80,17 +82,17 @@ DEFAULTS = {
     'test.e2e_location': None, 'test.e2e_tool': None, 'test.e2e_cmd': None, 'test.exclude': None,
     'check.lint': None, 'check.type': None, 'check.build': None,
     'log.granularity': 'merge', 'log.timezone': None,
-    'git.commit': 'auto', 'git.convention': 'Conventional Commits',
+    'git.commit': 'manual', 'git.ai_attribution': False, 'git.convention': 'Conventional Commits',
     'comments': 'none', 'agents_dir': 'docs/agents/', 'shims': [], 'vendor': None,
 }
 PRESETS = {
-    'solo': {'roles': ['develop'], 'milestones': False},
+    'solo': {'roles': ['develop'], 'git.commit': 'auto', 'milestones': False},
     'dev-test': {'roles': ['develop', 'test'], 'milestones': False},
     'team': {'roles': list(ROLES), 'milestones': True},
 }
 LISTS = {'roles', 'doc.module_map', 'shims'}
 BLOCK_LISTS = {'doc.module_map'}
-BOOLS = {'milestones', 'test.dev_self_check'}
+BOOLS = {'milestones', 'test.dev_self_check', 'git.ai_attribution'}
 ENUMS = {
     'lang.filename': {'zh': 'zh', '中文': 'zh', 'chinese': 'zh', 'en': 'en', '英文': 'en', 'english': 'en'},
     'relay': {'ask': 'ask', 'auto': 'auto'},
@@ -125,18 +127,17 @@ HEADER_RE = re.compile(r'<!-- [^\n]*?\b(collab|project-role) (\d+\.\d+\.\d+)\b(?
                        r'[^\n]*-->\n')
 
 
-class CollabError(Exception):
-    def __init__(self, msg, code=1):
-        super().__init__(msg)
-        self.code = code
-
-
-def vt(v):
-    return tuple(int(x) for x in v.split('.'))
+CollabError = shared.UpdateError
+vt = shared.vt
 
 
 def digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]
+
+
+def config_digest(cfg):
+    """Ignore YAML formatting and translated prose."""
+    return digest(json.dumps(cfg, sort_keys=True, ensure_ascii=False, separators=(',', ':')))
 
 
 def read(p):
@@ -262,6 +263,9 @@ def yaml_value(key, v):
 
 
 def coerce(key, v):
+    # Early 2.x generators serialized the "none" enum as an empty scalar.
+    if key == 'test.kind' and v in (None, '', 'none', '无'):
+        return 'none'
     if key in LISTS:
         if v is None:
             return []
@@ -396,13 +400,15 @@ def context(cfg, loc):
         'test.unit': kind in ('unit', 'unit+e2e'), 'test.e2e': kind in ('e2e', 'unit+e2e'), 'test.any': kind != 'none',
         'log.step': cfg['log.granularity'] == 'step', 'log.merge': cfg['log.granularity'] == 'merge',
         'git.commit': cfg['git.commit'] == 'auto',
+        'git.ai_attribution': cfg['git.ai_attribution'],
         'comments.jsdoc': cfg['comments'] == 'jsdoc', 'comments.file': cfg['comments'] not in ('jsdoc', 'none'),
         'filename.en': (not zh) or cfg['lang.filename'] == 'en',
         'has.coding_rules': is_set('project.coding_rules'), 'has.exclude': is_set('test.exclude'),
         'has.checks': any(is_set(k) for k in ('check.lint', 'check.type', 'check.build')),
         'has.unit_cmd': is_set('test.unit_cmd'), 'has.e2e_cmd': is_set('test.e2e_cmd'),
     })
-    c['test.self_check'] = c['role.develop'] and c['role.test'] and c['test.unit'] and cfg['test.dev_self_check']
+    c['test.self_check'] = (c['role.develop'] and c['role.test'] and c['test.unit']
+                            and cfg['test.dev_self_check'] and c['has.unit_cmd'])
 
     none = '无' if zh else 'none'
     sep, isep = ('、', '；') if zh else (', ', '; ')
@@ -419,7 +425,7 @@ def context(cfg, loc):
     lang_name = {'zh-CN': 'Simplified Chinese', 'en': 'English'}.get(cfg['lang.doc'], cfg['lang.doc'])
     v = {k: (val if val else none) for k, val in cfg.items() if not isinstance(val, (list, bool))}
     v.update({
-        'version': VERSION, 'source': source_text(cfg),
+        'version': VERSION, 'source': source_text(cfg), 'config_sha': config_digest(cfg),
         'lang.doc': '简体中文' if zh else lang_name,
         'roles.list': sep.join(name[r] for r in roles), 'roles.chain': ' → '.join(name[r] for r in roles),
         'roles.infer': isep.join(infer[r] for r in roles),
@@ -465,6 +471,11 @@ def render(text, c, v, none, cfg, link_prefix):
         raise CollabError('unbalanced @if', 4)
     out.append(text[pos:])
     s = ''.join(out)
+    rename = cfg['lang.doc'] == 'zh-CN' and c['filename.en']
+    if rename:
+        # Translate template literals before inserting any project values.
+        for src in sorted(FILENAME_MAP, key=len, reverse=True):
+            s = s.replace(src, FILENAME_MAP[src])
 
     def sub(m):
         k = m.group(1)
@@ -475,7 +486,8 @@ def render(text, c, v, none, cfg, link_prefix):
                 raise CollabError(f'unknown config key in placeholder {k}', 4)
             return yaml_value(k[2:], cfg[k[2:]])
         if k.startswith('link.'):
-            return link_prefix + k[5:] + '.md'
+            name = k[5:] + '.md'
+            return link_prefix + (FILENAME_MAP.get(name, name) if rename else name)
         if k not in v:
             raise CollabError(f'unknown placeholder {k}', 4)
         return v[k]
@@ -508,8 +520,6 @@ def render_all(cfg):
     """Render every output whose condition holds. Returns (locale, conditions, {relpath: text})."""
     loc = template_locale(cfg)
     c, v, none = context(cfg, loc)
-    rename = (sorted(FILENAME_MAP.items(), key=lambda kv: -len(kv[0]))
-              if loc == 'zh-CN' and c['filename.en'] else [])
     agents_dir = cfg['agents_dir']
     files = {}
     for zh, en, cond in OUTPUTS:
@@ -518,14 +528,17 @@ def render_all(cfg):
         src = zh if loc == 'zh-CN' else en
         is_root = src == 'AGENTS.template.md'
         s = render(read(TPL / loc / src), c, v, none, cfg, agents_dir if is_root else '')
-        dst = 'AGENTS.md' if is_root else agents_dir + src[len('agents-docs/'):]
-        for a, b in rename:
-            s, dst = s.replace(a, b), dst.replace(a, b)
+        filename = en if c['filename.en'] else zh
+        dst = 'AGENTS.md' if is_root else agents_dir + filename[len('agents-docs/'):]
         if is_root:
             s = s.replace('{{sha}}', digest(GEN_RE.search(s).group(4)), 1)
         else:
             s = HEADER[loc].format(version=VERSION, sha=digest(s), source=source_text(cfg)) + '\n' + s
         files[dst] = s
+    # Hash the pristine render before adding the digest or translating any prose.
+    source_sha = digest(json.dumps(files, sort_keys=True, ensure_ascii=False, separators=(',', ':')))
+    marker = '<!-- collab:config BEGIN config_sha=' + config_digest(cfg)
+    files['AGENTS.md'] = files['AGENTS.md'].replace(marker, marker + ' source_sha=' + source_sha, 1)
     return loc, c, files
 
 
@@ -535,14 +548,19 @@ def self_check(files, project=None):
     for rel, t in files.items():
         body = t
         if rel == 'AGENTS.md' and CFG_END in t:
-            body = t[:t.index(CFG_END)]
+            ag = Agents(t)
+            body = ag.gen.group() + ag.cfg.group()
         for pat in ('{{', '@if', '@else', '@end', '<!-- #'):
             if pat in body:
                 out.append(f'{rel}: leftover "{pat}"')
         limit = 8192 if rel == 'AGENTS.md' else 12288
         size = len(t.encode('utf-8'))
         if size > limit:
-            out.append(f'{rel}: {size} bytes, over the {limit}-byte limit')
+            detail = ''
+            if rel == 'AGENTS.md':
+                managed = len(body.encode('utf-8'))
+                detail = f' (managed {managed}, outside blocks {size - managed})'
+            out.append(f'{rel}: {size} bytes, over the {limit}-byte limit{detail}')
         for m in re.finditer(r'\]\(([^)#:\s]+\.md)\)', body):
             target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), m.group(1)))
             if target not in files and not (project and (project / target).exists()):
@@ -555,11 +573,15 @@ def self_check(files, project=None):
 class Agents:
     def __init__(self, text):
         self.text = text
+        marks = re.findall(r'<!-- (collab|project-role):(generated|config)\b', text)
         self.gen = GEN_RE.search(text)
         self.cfg = CFG_RE.search(text)
         first = self.gen or self.cfg
         self.kind = first.group(1) if first else None
         self.version = self.gen.group(2) if self.gen else None
+        if marks and (not self.gen or not self.cfg or self.gen.end() > self.cfg.start()
+                      or marks != [(self.kind, key) for key in ('generated', 'generated', 'config', 'config')]):
+            raise CollabError('AGENTS.md: incomplete, mixed, overlapping or duplicate collab markers')
 
     def gen_state(self):
         if not self.gen or self.kind != 'collab':
@@ -575,14 +597,25 @@ class Agents:
         m = YAML_RE.search(self.cfg.group(2))
         return m.group(1) if m else None
 
-    def around(self):
-        spans = [m for m in (self.gen, self.cfg) if m]
-        return self.text[:min(m.start() for m in spans)], self.text[max(m.end() for m in spans):]
+    def replace_blocks(self, head):
+        gen, cfg = GEN_RE.search(head), CFG_RE.search(head)
+        return (self.text[:self.gen.start()] + gen.group() + self.text[self.gen.end():self.cfg.start()]
+                + cfg.group() + self.text[self.cfg.end():])
 
     def doc_dirs(self):
         if not self.gen:
             return set()
-        return {posixpath.dirname(l) + '/' for l in re.findall(r'\]\(([^)#:\s]+\.md)\)', self.gen.group(4))}
+        dirs = {posixpath.dirname(l) + '/' for l in re.findall(r'\]\(([^)#:\s]+\.md)\)', self.gen.group(4))}
+        for line in self.cfg.group(2).splitlines():
+            if line.startswith('<!-- collab:pending '):
+                try:
+                    pending = json.loads(line[len('<!-- collab:pending '):-3])
+                except ValueError:
+                    pending = None
+                if not isinstance(pending, list) or not all(isinstance(d, str) for d in pending):
+                    raise CollabError('invalid collab:pending directory list')
+                dirs.update(pending)
+        return dirs
 
 
 def doc_state(text):
@@ -605,14 +638,11 @@ def is_shim(p):
 
 
 def is_collab_skill(d):
-    skill = d / 'SKILL.md'
-    return skill.is_file() and re.search(r'^name: collab\s*$', read(skill), re.M) is not None
+    return shared.identity(d) == 'collab'
 
 
 def vendored_version(d):
-    p = d / 'scripts' / 'collab.py'
-    m = re.search(r"^VERSION = '([\d.]+)'", read(p), re.M) if p.is_file() else None
-    return m.group(1) if m else None
+    return shared.version(d, 'collab')
 
 
 def diff_lines(a, b, name, limit=60):
@@ -621,18 +651,48 @@ def diff_lines(a, b, name, limit=60):
     return lines[:limit] + (['... (diff truncated)'] if len(lines) > limit else [])
 
 
+def project_path(project, rel):
+    path = project / rel
+    if not pathlib.Path(rel).parts or pathlib.Path(rel).is_absolute() or '..' in pathlib.Path(rel).parts:
+        raise CollabError(f'expected a project-relative path: {rel!r}')
+    if path.resolve() != path:
+        raise CollabError(f'expected a path without symbolic links: {rel!r}')
+    return path
+
+
+MANIFEST = '.collab-files.json'
+
+
+def inventory(root):
+    return shared.inventory(root, MANIFEST)
+
+
+def vendor_changes(dest):
+    if not is_collab_skill(dest):
+        return ['unrecognized collab copy']
+    return shared.local_changes(dest, MANIFEST)
+
+
+def package_inventory(root):
+    return {k: v for k, v in inventory(root).items() if pathlib.Path(k).name != 'verify.py'}
+
+
+def install_vendor(dest, source=ROOT, keep_backup=False):
+    shared.install('collab', source, dest, MANIFEST, keep_backup)
+
+
 def managed_docs(project, dirs, keep=()):
     """Generated (or legacy) protocol docs under the given dirs that are not in `keep`."""
     found = {}
     for d in sorted(dirs):
-        dp = project / d
+        dp = project_path(project, d)
         if not dp.is_dir():
             continue
         for p in sorted(dp.rglob('*.md')):
             rel = p.relative_to(project).as_posix()
             if rel in keep or rel in found:
                 continue
-            st = doc_state(read(p))
+            st = doc_state(read(project_path(project, rel)))
             if st != 'unmanaged':
                 found[rel] = st
     return found
@@ -681,7 +741,7 @@ def cmd_draft(a):
 
 def cmd_generate(a):
     project = pathlib.Path(a.project).resolve()
-    agents_path = project / 'AGENTS.md'
+    agents_path = project_path(project, 'AGENTS.md')
     old = read(agents_path) if agents_path.exists() else None
     ag = Agents(old) if old is not None else None
     if ag and ag.version and vt(ag.version) > vt(VERSION):
@@ -708,8 +768,7 @@ def cmd_generate(a):
         if ag.gen_state() == 'edited':
             conflicts.append(('AGENTS.md', 'the generated block was edited by hand',
                               diff_lines(ag.gen.group(4), GEN_RE.search(head).group(4), 'AGENTS.md')))
-        prefix, suffix = ag.around()
-        new_agents = prefix + head[:head.index(CFG_END) + len(CFG_END)] + suffix
+        new_agents = ag.replace_blocks(head)
     elif old is not None:
         if a.existing is None:
             raise CollabError('AGENTS.md exists without collab markers. Ask the user, then rerun with '
@@ -721,7 +780,7 @@ def cmd_generate(a):
     for rel, text in files.items():
         if rel == 'AGENTS.md':
             continue
-        p = project / rel
+        p = project_path(project, rel)
         if p.exists():
             cur = read(p)
             st = doc_state(cur)
@@ -733,26 +792,51 @@ def cmd_generate(a):
     old_dirs = {cfg['agents_dir']} | (ag.doc_dirs() if ag else set())
     obsolete = managed_docs(project, old_dirs, keep=set(writes))
     for name in SHIMS:
-        if name not in cfg['shims'] and is_shim(project / name):
+        if name not in cfg['shims'] and is_shim(project_path(project, name)):
             obsolete[name] = 'shim'
+
+    pending = sorted({d for d in old_dirs if d != cfg['agents_dir'] and any(
+        rel.startswith(d) and (not a.prune or (state == 'edited' and not a.force))
+        for rel, state in obsolete.items())})
+    if pending:
+        marker = '<!-- collab:pending ' + json.dumps(pending, ensure_ascii=False) + ' -->\n'
+        writes['AGENTS.md'] = new_agents.replace(CFG_END, marker + CFG_END, 1)
+    problems = self_check(writes, project)
+    if problems:
+        raise CollabError('assembled project failed validation:\n  - ' + '\n  - '.join(problems))
 
     shim_writes, warnings = {}, []
     for name in cfg['shims']:
-        p = project / name
+        p = project_path(project, name)
         if not p.exists():
             shim_writes[name] = SHIM_TEXT[loc]
         elif '@AGENTS.md' not in read(p):
             warnings.append(f'{name} exists but does not import AGENTS.md; left unchanged. '
                             f'Ask the user to add a line "@AGENTS.md" to it.')
     vendor = None
+    backup_vendor = False
     if cfg['vendor']:
-        dest = project / cfg['vendor'] / 'collab'
+        dest = project_path(project, cfg['vendor'] + 'collab')
         if dest.resolve() == ROOT:
             notes.append(f'running from the vendored copy {cfg["vendor"]}collab/; not copying it onto itself')
-        elif dest.exists() and not is_collab_skill(dest):
-            conflicts.append((dest.relative_to(project).as_posix(), 'exists and is not a copy of collab', []))
+        elif ROOT in dest.parents or dest in ROOT.parents or (dest.exists() and not dest.is_dir()):
+            raise CollabError('invalid vendor destination or overlap with source')
+        elif any(dest == project / rel or dest in (project / rel).parents for rel in writes):
+            raise CollabError('vendor destination overlaps generated files')
         else:
+            if (dest.exists() and not is_collab_skill(dest)) or shared.installation(dest) == 'checkout':
+                raise CollabError(f'refusing to replace another skill or checkout: {dest}', 2)
+            installed = vendored_version(dest)
+            if installed and is_collab_skill(dest) and vt(installed) > vt(VERSION):
+                raise CollabError(f'vendored collab {installed} is newer than {VERSION}', 3)
             vendor = dest
+            changes = vendor_changes(dest) if dest.exists() else []
+            if changes and a.replace_vendor and is_collab_skill(dest):
+                backup_vendor = True
+                notes.append('replacing vendored copy only, preserving a backup: ' + ', '.join(changes))
+            elif changes:
+                conflicts.append((dest.relative_to(project).as_posix(), 'vendor replacement would discard local files',
+                                  changes))
 
     if conflicts and not a.force:
         print('conflicts (nothing was written):')
@@ -760,13 +844,14 @@ def cmd_generate(a):
             print(f'  {rel}: {why}')
             for l in lines:
                 print('    ' + l)
-        print('Show these to the user. Overwrite only with their consent: rerun with --force.')
+        print('Show these to the user. Only with consent use --replace-vendor for a recognized copy '
+              'or --force for all conflicts.')
         return 2
 
     dry = ' (dry run)' if a.dry_run else ''
     print(f'collab {VERSION}: {loc} templates, project {project}{dry}')
     for rel, text in writes.items():
-        p = project / rel
+        p = project_path(project, rel)
         cur = read(p) if p.exists() else None
         action = 'same' if cur == text else ('update' if cur is not None else 'create')
         print(f'  {action:8}{rel}')
@@ -779,9 +864,7 @@ def cmd_generate(a):
     if vendor:
         print(f'  {"vendor":8}{vendor.relative_to(project).as_posix()}/')
         if not a.dry_run:
-            if vendor.exists():
-                shutil.rmtree(vendor)
-            shutil.copytree(ROOT, vendor, ignore=shutil.ignore_patterns('__pycache__', 'verify.py', '.DS_Store'))
+            install_vendor(vendor, keep_backup=backup_vendor)
     for rel, st in obsolete.items():
         if not a.prune:
             print(f'  {"obsolete":8}{rel}')
@@ -790,7 +873,7 @@ def cmd_generate(a):
         else:
             print(f'  {"delete":8}{rel}')
             if not a.dry_run:
-                p = project / rel
+                p = project_path(project, rel)
                 p.unlink()
                 parent = p.parent
                 while parent != project and parent.is_dir() and not any(parent.iterdir()):
@@ -818,7 +901,7 @@ def cmd_check(a):
         print('ok: nothing to fix' if not issues else f'{len(issues)} issue(s)')
         return code if issues else 0
 
-    agents_path = project / 'AGENTS.md'
+    agents_path = project_path(project, 'AGENTS.md')
     if not agents_path.exists():
         issues.append('no AGENTS.md: collab is not installed')
         return report(1)
@@ -843,6 +926,15 @@ def cmd_check(a):
         return report(e.code)
     loc, c, files = render_all(cfg)
     translated = cfg['lang.doc'] not in ('zh-CN', 'en')
+    stamp = re.match(r'<!-- collab:config BEGIN config_sha=([0-9a-f]{12})\b', ag.cfg.group())
+    if not stamp:
+        issues.append('AGENTS.md: missing or invalid config digest: regenerate')
+    elif stamp.group(1) != config_digest(cfg):
+        issues.append('AGENTS.md: config changed since generation: regenerate')
+    expected = CFG_RE.search(files['AGENTS.md']).group().splitlines()[0]
+    source = re.search(r' source_sha=([0-9a-f]{12})\b', expected)
+    if not source or source.group() not in ag.cfg.group().splitlines()[0]:
+        issues.append('AGENTS.md: missing or outdated source digest: regenerate')
     gs = ag.gen_state()
     if gs == 'edited':
         issues.append('AGENTS.md: the generated block was edited by hand')
@@ -852,7 +944,7 @@ def cmd_check(a):
     for rel, text in files.items():
         if rel == 'AGENTS.md':
             continue
-        p = project / rel
+        p = project_path(project, rel)
         if not p.exists():
             issues.append(f'{rel}: missing')
             continue
@@ -866,24 +958,28 @@ def cmd_check(a):
             issues.append(f'{rel}: generated by project-role: regenerate')
         elif not translated and cur != text:
             issues.append(f'{rel}: does not match the config: regenerate')
-    for rel in managed_docs(project, {cfg['agents_dir']}, keep=set(files)):
+    for rel in managed_docs(project, {cfg['agents_dir']} | ag.doc_dirs(), keep=set(files)):
         issues.append(f'{rel}: no longer produced by the config (obsolete)')
     for name in cfg['shims']:
-        p = project / name
+        p = project_path(project, name)
         if not p.exists():
             issues.append(f'{name}: shim missing')
         elif '@AGENTS.md' not in read(p):
             issues.append(f'{name}: does not import AGENTS.md')
     for name in SHIMS:
-        if name not in cfg['shims'] and is_shim(project / name):
+        if name not in cfg['shims'] and is_shim(project_path(project, name)):
             issues.append(f'{name}: collab shim not in the config (obsolete)')
     if cfg['vendor']:
-        dest = project / cfg['vendor'] / 'collab'
+        dest = project_path(project, cfg['vendor'] + 'collab')
+        if dest.is_dir():
+            issues.extend(f'{dest.name}/: {change}' for change in vendor_changes(dest))
         vv = vendored_version(dest) if is_collab_skill(dest) else None
         if vv is None:
             issues.append(f'{cfg["vendor"]}collab/: vendored copy missing')
         elif vv != VERSION:
             issues.append(f'{cfg["vendor"]}collab/: vendored copy is {vv}, current is {VERSION}')
+        elif dest != ROOT and inventory(dest) != package_inventory(ROOT):
+            issues.append(f'{cfg["vendor"]}collab/: same version, different skill contents')
     issues.extend(self_check(existing, project))
     return report(1)
 
@@ -896,7 +992,7 @@ def cmd_stamp(a):
         cfg, _ = load(ag.yaml() or '')
         targets = ['AGENTS.md'] + sorted(managed_docs(project, {cfg['agents_dir']}))
     for rel in targets:
-        p = project / rel
+        p = project_path(project, rel)
         text = read(p)
         if p.name == 'AGENTS.md':
             m = GEN_RE.search(text)
@@ -905,7 +1001,7 @@ def cmd_stamp(a):
             line_end = text.index('\n', m.start())
             line = text[m.start():line_end]
             sha = 'sha=' + digest(m.group(4))
-            line = re.sub(r'sha=\S+', sha, line, 1) if 'sha=' in line else line.replace(
+            line = re.sub(r'sha=\S+', sha, line, count=1) if 'sha=' in line else line.replace(
                 f' {m.group(2)} BEGIN', f' {m.group(2)} {sha} BEGIN', 1)
             text = text[:m.start()] + line + text[line_end:]
         else:
@@ -914,7 +1010,7 @@ def cmd_stamp(a):
                 raise CollabError(f'{rel}: no collab header on the first line')
             first = text[:m.end()]
             sha = 'sha=' + digest(text[m.end():])
-            first = re.sub(r'sha=[0-9a-f]{12}|sha=none', sha, first, 1)
+            first = re.sub(r'sha=[0-9a-f]{12}|sha=none', sha, first, count=1)
             text = first + text[m.end():]
         write(p, text)
         print(f'  {"stamp":8}{rel}')
@@ -935,6 +1031,7 @@ def main(argv=None):
     p.add_argument('--existing', choices=('merge', 'overwrite'),
                    help='what to do with an AGENTS.md that has no collab markers')
     p.add_argument('--force', action='store_true', help='overwrite files edited by hand or not generated by collab')
+    p.add_argument('--replace-vendor', action='store_true', help='approve only a recognized vendor replacement')
     p.add_argument('--prune', action='store_true', help='delete generated files the config no longer produces')
     p.add_argument('--dry-run', action='store_true', help='show what would change without writing')
     p = sub.add_parser('check', help='audit an installed project; changes nothing')
@@ -945,6 +1042,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         return {'draft': cmd_draft, 'generate': cmd_generate, 'check': cmd_check, 'stamp': cmd_stamp}[a.cmd](a)
+    except OSError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 1
     except CollabError as e:
         print(f'error: {e}', file=sys.stderr)
         return e.code
