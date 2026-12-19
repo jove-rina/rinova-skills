@@ -87,7 +87,7 @@ class ReleaseIsolation(unittest.TestCase):
             config = run(renderer, 'draft', '--preset', 'solo', '--lang', 'en',
                          '--set', 'project.name=demo', '--set', 'project.stack=Python',
                          '--set', 'project.summary=fixture', '--set', 'vendor=.agents/skills/')
-            cfg = root / 'trial.yaml'
+            cfg = root / 'trial.json'
             cfg.write_text(config, encoding='utf-8')
             run(renderer, 'generate', '--project', project, '--config', cfg, '--force', expected=2)
             self.assertFalse((project / 'AGENTS.md').exists())

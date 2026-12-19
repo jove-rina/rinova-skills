@@ -5,7 +5,7 @@
 ## 选择范围
 
 - 「检查 collab」默认执行本地 `collab.py check --project <项目>`，只报告。仅在用户要求查询新版或升级 Skill 时联网。日常开发、安装后的本地检查和重新生成都不查询远程。
-- 「升级 collab」更新当前使用的 Skill 和指定项目的协议。只更新 Skill 时省略 `--project`。只同步项目规则时使用已更新的本地 Skill，执行 `collab.py generate --project <项目> --dry-run`，核对后去掉 `--dry-run`，最后运行 `check`。同版本也检查内容。
+- 项目升级保留外部个人安装。只更新 Skill 时省略 `--project`。只同步项目规则时使用已更新的本地 Skill，执行 `collab.py generate --project <项目> --dry-run`，核对后去掉 `--dry-run`，最后运行 `check`。同版本也检查内容。
 - 先确定实际加载的 Skill 路径、目标项目和安装方式。列出项目与全局同名副本，不能确定使用哪份时问用户。更新全局副本会影响其他项目以后使用的安装器，只重新生成本次指定的项目。没有协议时单独更新 Skill，再按安装流程操作。
 
 ## 查询、预览与应用
@@ -14,8 +14,8 @@
 
 ```bash
 python3 scripts/update.py --latest
-python3 scripts/update.py --project "$PROJECT"
-python3 scripts/update.py --project "$PROJECT" --tag collab/v3.0.0 --apply
+python3 scripts/update.py --project "$PROJECT" --project-only
+python3 scripts/update.py --project "$PROJECT" --project-only --tag collab/v3.0.0 --apply
 ```
 
 把示例标签换成预览选定的标签。脚本从 [官方仓库](https://github.com/jove-rina/rinova-skills) 按数字选择最高的 `collab/vX.Y.Z` 正式标签，支持轻量和附注标签。忽略仓库级标签、其他 Skill 和预发布版本。仅在临时目录检出 `skills/collab/`，核对标签对象、Skill 名称和脚本版本。预览会运行候选版本的检查和必要的生成预演。无正式标签、网络不可用或校验失败时报告原因，禁止回退到开发分支。离线或发布前，用 `--source /可信路径/skills/collab` 替代远程标签，预览和应用都使用同一来源。该目录中的 Python 代码会被执行。
@@ -24,12 +24,24 @@ python3 scripts/update.py --project "$PROJECT" --tag collab/v3.0.0 --apply
 
 | 安装方式 | 操作 |
 | --- | --- |
-| 全局或项目复制 | 默认更新运行脚本所在的副本。旧版没有更新器时，从已核对的新版目录运行 `python3 scripts/update.py --source . --target /原安装目录/collab --project "$PROJECT"`。缺清单或有本地修改时，先核对文件差异，用户同意整体替换后才加 `--apply --replace-copy`。保留并报告旧副本备份路径。 |
+| 全局或项目复制 | 仅单独升级 Skill 时才更新个人副本。旧版没有更新器时，从已核对的新版目录运行 `python3 scripts/update.py --source . --target /原安装目录/collab --project "$PROJECT" --project-only`。缺清单或有本地修改时，先核对文件差异，用户同意整体替换后才加 `--apply --replace-copy`。保留并报告旧副本备份路径。 |
 | 软链接或源码仓库 | 保持共享仓库原样。只更新项目时加 `--project-only`。要更新单个软链接，先用 `--target /安装路径/collab --relink` 预览，征得同意后加 `--apply`。更新器在链接旁创建独立副本并仅切换该链接，保留旧目标。直接使用源码仓库时，请使用独立安装副本。 |
 | 项目内置副本 | 带 `--project` 从外部候选版本生成，按配置刷新 `vendor`。内置副本可以启动更新器。直接用内置副本运行本地生成不会刷新自身。缺清单或手改时，核对差异并经用户同意后加 `--replace-vendor`，只替换已识别的内置副本，保留旧目录备份。 |
 
 ## 冲突与验收
 
 - 项目冲突会在预演时阻止写入。展示差异，保留项目补充与用户配置。只有经同意才用可信新版的 `collab.py generate` 加 `--force` 覆盖冲突或加 `--prune` 清理过期文件。不要给更新器传这两个参数。拒绝降级。
-- 翻译项目需要重新生成时先保存现有译文，用户确认后加 `--retranslate --apply`。生成英文底稿后更新器返回 1，任务仍未完成。翻译正文，保留标记和 YAML，使用新版执行 `stamp` 和 `check`。未变化的译文保持原样。
+- 翻译项目需要重新生成时先保存现有译文，用户确认后加 `--retranslate --apply`。生成英文底稿后更新器返回 1，任务仍未完成。翻译正文，保留标记和 JSON，使用新版执行 `stamp` 和 `check`。未变化的译文保持原样。
 - 分别核对 Skill 和项目。更新器在生成后执行 `check`，两层更新不共用事务。失败时说明已更新的部分和剩余操作。报告版本、改动文件、配置补齐、备份位置、冲突和最终检查结果。更新后重新读取新版入口。不要自动提交、推送或修改其他工具的配置。
+
+仅升级项目时用 `--project-only`，不动个人安装。旧配置由新版生成器一次迁移。
+
+### 中断后恢复
+
+用同一份已核实的生成器执行 `check`，再执行 `generate --dry-run`。仍有旧块时沿用已选的 `--migrate-vendor` 参数。清理已获授权时，预览和重试均带 `--prune`。预览和体检都不会修复文件。
+
+生成器核实中断的迁移后，去掉 `--dry-run` 重试，再运行 `check`。发现不符时，保留项目补充、入口、配置及已有的 `.collab/.migration.json`，列出涉及的路径并请用户核对。禁止删除入口或配置目录来绕过冲突。旧版中断后若没有迁移记录且两份来源并存，仍须人工核对。
+
+### 非标准旧副本
+
+用已核实的 3.1.0 脚本预览 `python3 scripts/collab.py generate --project "$PROJECT" --dry-run`。旧路径如 `.cursor/skills/` 需显式选择。经用户决定，在预览和执行中同时加 `--migrate-vendor none`（不创建副本）或 `--migrate-vendor shared`（仅创建或刷新 `.agents/skills/collab/`）。执行去掉 `--dry-run`。若使用新版 update.py，预览与 `--apply` 也传相同选择。迁移不会移动、删除或刷新旧路径的副本，后续核对工具是否仍加载旧版。迁移完成后运行 `check`，以后不再传此参数。项目补充的提示单独报告。

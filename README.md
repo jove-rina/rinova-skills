@@ -8,7 +8,7 @@ A collection of Agent Skills. Each skill lives in its own directory under `skill
 
 | Skill | What it does |
 | --- | --- |
-| [collab](skills/collab/) | Installs a generic "roles × docs × milestones" collaboration protocol into a project: interviews you for the roles (PM / Designer / Developer / Tester), doc scope, testing, logging, and language, then a bundled script renders a trimmed `AGENTS.md` and protocol docs that any AI can follow. For one developer having an AI work through the roles (presets `solo`, `dev-test`) or a small team (preset `team`). Chinese and English templates built in. |
+| [collab](skills/collab/) | Configure roles, permissions, handoffs and module conventions in natural language. Includes engineering presets, custom roles, mixed stacks and English and Chinese templates. Settings live in `.collab/settings.json`. Daily work follows the generated `AGENTS.md` and guides. |
 
 ## Quick start with an AI coding assistant
 
@@ -16,12 +16,12 @@ Open the project you want to configure in an AI coding assistant that can edit f
 
 ### First use: install Collab and create the project protocol
 
-Use this if the skill is not installed yet. For a shared installation, replace “for this project only” with “in this tool’s global skills directory”.
+Projects keep no skill copy by default. Teams opting into a shared copy use only `.agents/skills/collab/`.
 
 ```text
-Install Collab for this project only and set up its collaboration protocol.
+Set up the Collab protocol for this project.
 Get the latest stable collab/vX.Y.Z tag from https://github.com/jove-rina/rinova-skills.
-Install only skills/collab into the project skills directory recognized by this AI tool and read SKILL.md.
+Use only skills/collab from a temporary directory and read SKILL.md. Preserve personal installations.
 If Collab already exists, check its version and local edits before replacing anything.
 Inspect the project structure, existing rules and test commands. Recommend a preset and use English for chat and docs.
 Ask me to confirm key choices together, including roles, testing, commit mode and how to handle any existing AGENTS.md.
@@ -45,7 +45,7 @@ After setup, the AI follows `AGENTS.md` directly. Detailed rules live in `docs/a
 ### Existing project: upgrade Collab and the project protocol
 
 ```text
-Upgrade the Collab skill used by this project and its collaboration protocol.
+Upgrade the Collab skill used by this project and its collaboration protocol. Preserve personal installations.
 Identify the active skill path, installation method and installed protocol version.
 Find the latest stable collab/vX.Y.Z tag at https://github.com/jove-rina/rinova-skills.
 Preview version changes, affected files, new defaults and local edits. Wait for my approval before applying that exact tag.
@@ -68,14 +68,14 @@ To upgrade, start in the root of a project with an existing protocol. Preview th
 
 ```bash
 SKILL="$HOME/.agents/skills/collab"
-python3 "$SKILL/scripts/update.py" --project .
+python3 "$SKILL/scripts/update.py" --project . --project-only
 ```
 
 Replace `collab/vX.Y.Z` below with the exact tag you approved, then run the upgrade.
 
 ```bash
 TAG="collab/vX.Y.Z"
-python3 "$SKILL/scripts/update.py" --project . --tag "$TAG" --apply
+python3 "$SKILL/scripts/update.py" --project . --project-only --tag "$TAG" --apply
 ```
 
 If the old copy lacks an updater, run from a trusted new skill directory with `--source . --target "$SKILL"` and an absolute project path. See the [upgrade guide](skills/collab/references/upgrade.md) for symlinks, vendored copies, offline upgrades and translated projects.

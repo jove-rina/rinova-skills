@@ -88,3 +88,10 @@ def parse_yaml(text):
             cfg[key] = _scalar(val, where)
             list_key = key if cfg[key] is None else None
     return cfg
+
+
+def read_embedded(block):
+    matches = re.findall(r'```ya?ml\n(.*?)```', block, re.S)
+    if len(matches) != 1:
+        raise CollabError('expected one legacy YAML block')
+    return parse_yaml(matches[0])

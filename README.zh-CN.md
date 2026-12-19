@@ -8,7 +8,7 @@
 
 | Skill | 用途 |
 | --- | --- |
-| [collab](skills/collab/) | 为项目安装「角色 × 文档 × 里程碑」通用协作协议：访谈确定角色（产品 / 设计 / 开发 / 测试）、文档范围、测试、日志和语言，再由自带脚本生成裁剪过的 `AGENTS.md` 和协议细则，任何 AI 都能照着执行。适合一个人让 AI 按角色推进（预设 `solo`、`dev-test`），也适合小团队（预设 `team`）。内置中英文两套模板。 |
+| [collab](skills/collab/) | 用自然语言配置协作角色、权限、交接与模块工程规则。内置研发预设，支持中英文、自定义角色和混合技术栈。配置保存在 `.collab/settings.json`，日常按生成的 `AGENTS.md` 和细则执行。 |
 
 ## 用 AI 快速开始
 
@@ -16,12 +16,12 @@
 
 ### 首次使用：安装 Collab 并创建项目协作协议
 
-适合还没有安装 Skill 的用户。默认只安装到当前项目。想让所有项目共用，可以把提示词里的「仅为当前项目安装」改成「安装到此工具的全局 Skill 目录」。
+默认项目不保留 Skill 副本。团队明确选择共享时只使用 `.agents/skills/collab/`。
 
 ```text
-请仅为当前项目安装 Collab，并创建协作协议。
+请为当前项目生成 Collab 协作协议。
 从 https://github.com/jove-rina/rinova-skills 获取最新的 collab/vX.Y.Z 正式标签，
-只安装其中的 skills/collab 到当前 AI 工具能识别的项目级 Skill 目录，并读取 SKILL.md。
+仅在临时目录使用 skills/collab，读取 SKILL.md，不改个人安装。
 如果已有 Collab，先检查版本和本地修改，不要直接覆盖。
 请检查项目结构、现有规则和测试命令，推荐适合的预设，用简体中文沟通和生成文档。
 一次列出需要我确认的关键选择，包括角色、测试、提交方式和已有 AGENTS.md 的处理方式。
@@ -44,7 +44,7 @@
 ### 已有项目：升级 Collab 和项目协议
 
 ```text
-请升级当前项目使用的 Collab 和项目协作协议。
+请升级当前项目使用的 Collab 和项目协作协议。保留个人安装。
 先确认实际使用的 Skill 路径、安装方式和项目协议版本。
 从 https://github.com/jove-rina/rinova-skills 查询最新的 collab/vX.Y.Z 正式标签。
 先预览并列出版本变化、受影响的文件、新配置默认值及本地修改，等我确认后再应用同一标签。
@@ -67,14 +67,14 @@ cp -R skills/collab "$HOME/.agents/skills/"
 
 ```bash
 SKILL="$HOME/.agents/skills/collab"
-python3 "$SKILL/scripts/update.py" --project .
+python3 "$SKILL/scripts/update.py" --project . --project-only
 ```
 
 将下方的 `collab/vX.Y.Z` 换成刚才确认的完整标签，再执行升级。
 
 ```bash
 TAG="collab/vX.Y.Z"
-python3 "$SKILL/scripts/update.py" --project . --tag "$TAG" --apply
+python3 "$SKILL/scripts/update.py" --project . --project-only --tag "$TAG" --apply
 ```
 
 旧版本没有更新器时，从可信新版的 Skill 目录运行，指定 `--source . --target "$SKILL"` 和项目绝对路径。软链接、内置副本、离线升级和翻译项目见[升级指南](skills/collab/references/upgrade.zh-CN.md)。

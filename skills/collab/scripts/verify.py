@@ -17,9 +17,13 @@ import argparse
 import contextlib
 import difflib
 import io
+import json
+import os
+import stat
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -116,11 +120,39 @@ def run(*argv):
     return code, out.getvalue()
 
 
+# Build historical fixtures independently of the current renderer.
+BLOCK_LISTS = {'doc.module_map'}
+_NEEDS_QUOTE = re.compile(r'^[-?:,\[\]{}#&*!|>\'"%@`\s]|: | #|:$|\s$')
+_RESERVED = {'true', 'false', 'yes', 'no', 'on', 'off', 'null', '~', 'y', 'n'}
+
+
+def yaml_scalar(v, flow=False):
+    if v is None:
+        return ''
+    if isinstance(v, bool):
+        return 'true' if v else 'false'
+    s = str(v)
+    if (_NEEDS_QUOTE.search(s) or s.lower() in _RESERVED or re.fullmatch(r'[-+]?(\d[\d_]*(\.\d*)?|\.\d+)([eE][-+]?\d+)?|0x[0-9a-fA-F]+', s)
+            or (flow and re.search(r'[,\[\]{}]', s))):
+        return json.dumps(s, ensure_ascii=False)
+    return s
+
+
+def yaml_value(key, v):
+    if key in collab.LISTS:
+        if not v:
+            return ''
+        if key in BLOCK_LISTS:
+            return ''.join(f'\n  - {yaml_scalar(i)}' for i in v)
+        return '[' + ', '.join(yaml_scalar(i, flow=True) for i in v) + ']'
+    return yaml_scalar(v)
+
+
 def config_text(fx, locale='en'):
     cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in collab.DEFAULTS.items()}
     cfg.update(BASE)
     cfg.update(fx)
-    return '\n'.join(f'{k}: {collab.yaml_value(k, v)}'.rstrip() for k, v in cfg.items()) + '\n'
+    return json.dumps(cfg, ensure_ascii=False, indent=2)
 
 
 def check_parity():
@@ -147,13 +179,8 @@ def check_parity():
             fail(f'placeholders differ: {zh} vs {en}: zh-only {sorted(pa - pb)}, en-only {sorted(pb - pa)}')
     for loc in ('zh-CN', 'en'):
         t = (TPL / loc / 'AGENTS.template.md').read_text(encoding='utf-8')
-        keys = {k[2:] for k in collab.PH.findall(t) if k.startswith('y:')}
-        if keys != set(collab.DEFAULTS):
-            fail(f'{loc} config block keys differ from DEFAULTS: missing {sorted(set(collab.DEFAULTS) - keys)}, '
-                 f'unknown {sorted(keys - set(collab.DEFAULTS))}')
-        block = collab.CFG_RE.search(t).group(2)
-        if collab.MARK.search(block):
-            fail(f'{loc}: the config block must not contain conditional blocks')
+        if 'yaml' in t or 'collab:config' in t or not collab.CFG_RE.search(t):
+            fail(f'{loc}: embedded config or missing state marker')
     print('  done')
 
 
@@ -192,9 +219,37 @@ def check_documented():
     print('  done')
 
 
+def check_decisions(name, loc, entry, relay):
+    """All presets share decision handling. The existing relay still determines when to ask."""
+    zh = loc == 'zh-CN'
+    parts = (('仅在已有规则要求用户决策时', '不额外要求确认', '优先提供原生可点选项',
+              '相同的编号选项', '只回复数字', '仅在有合理依据时标明推荐项并简述理由',
+              '允许自由补充', '开放问题可直接用文字回答', '推荐和默认值均不代表授权',
+              '未获明确答复时停在决策点', '不自行切换角色或继续推进') if zh else
+             ('only when existing rules require a user decision', 'Do not add confirmation steps',
+              'prefer native clickable options', 'number the same choices', 'accept a number alone',
+              'only when justified and briefly explain why', 'free-form additions', 'text answers to open questions',
+              'Recommendations and defaults grant no authorization', 'Until the user answers explicitly',
+              'pause at the decision point without switching roles or proceeding'))
+    managed = collab.GEN_RE.search(entry).group(4)
+    opening = managed.split('## 开工前' if zh else '## Before you start')[0]
+    suffix = '.zh-CN.md' if zh else '.md'
+    options = collab.read(REF / ('options' + suffix))
+    core = options.split('## 不可配置的协议核心' if zh else '## Non-configurable protocol core', 1)[-1].split('\n## ', 1)[0]
+    interview = collab.read(ROOT / ('SKILL' + suffix))
+    for phrase in parts:
+        if opening.count(phrase) != 1 or phrase not in core or phrase not in interview:
+            fail(f'{name}: missing or inconsistent decision rule {phrase!r}')
+    manual, automatic = (('用户同意后再以下一个角色继续', '直接以下一个角色继续') if zh else
+                         ('only once the user agrees', 'right after finishing a step'))
+    for mode, phrase in [('ask', manual), ('auto', automatic)]:
+        if managed.count(phrase) != int(relay == mode):
+            fail(f'{name}: unexpected {mode} handoff rule under {relay}')
+
+
 def check_fixture(name, fx, out):
     loc = 'zh-CN' if fx['lang.doc'] == 'zh-CN' else 'en'
-    cfg_file = out.parent / f'{name}.yaml'
+    cfg_file = out.parent / f'{name}.json'
     cfg_file.write_text(config_text(fx), encoding='utf-8')
     code, log = run('generate', '--project', out, '--config', cfg_file)
     if code:
@@ -202,6 +257,7 @@ def check_fixture(name, fx, out):
         return
     files = {p.relative_to(out).as_posix(): p.read_text(encoding='utf-8') for p in out.rglob('*.md')}
     roles = fx['roles']
+    check_decisions(name, loc, files['AGENTS.md'], fx.get('relay', 'ask'))
     for rel, t in files.items():
         if loc == 'en' and re.search(r'[\u4e00-\u9fff]', t):
             fail(f'{name}: Chinese text in English output {rel}')
@@ -214,7 +270,7 @@ def check_fixture(name, fx, out):
             if pat in t:
                 fail(f'{name}: stale wording "{pat}" in {rel}')
     # Check intended behavior independently of the renderer's condition table.
-    rules = '\n'.join(text.split('<!-- collab:config BEGIN')[0] for text in files.values())
+    rules = '\n'.join(text.split('<!-- collab:state BEGIN')[0] for text in files.values())
     required = {
         'en-solo': ['0/2', '2/2', 'Auto-commit', 'git diff --cached', 'For a single role', 'read-only'],
         'zh-handoff': ['不执行任何测试', '直接以下一个角色继续', '下游尚未开始的验收不阻止',
@@ -253,11 +309,20 @@ def check_fixture(name, fx, out):
     elif reports:
         fail(f'{name}: unexpected report template')
     ag = collab.Agents(files['AGENTS.md'])
-    cfg, _ = collab.load(ag.yaml())
+    cfg, _ = collab.settings(out)
+    for key in ('check.lint', 'check.type', 'check.build'):
+        if 'develop' in roles and cfg[key] and cfg[key] not in rules:
+            fail(f'{name}: missing command {key}')
+    if 'collab:config' in ag.text or 'settings.json' in rules or '`relay`' in rules:
+        fail(f'{name}: settings leaked into daily rules')
+    temporary = (('临时架构评审', '任务结束时失效', '不能代替独立复核') if loc == 'zh-CN' else
+                 ('temporary architecture review', 'expire at task end', 'Same-AI self-checks cannot substitute'))
+    if not all(phrase in rules for phrase in temporary) or any(phrase in str(cfg) for phrase in temporary):
+        fail(f'{name}: missing task-local rules or persisted temporary assignment')
     cfg2, _ = collab.load(config_text(fx))
     if cfg != cfg2:
         diff = {k: (cfg[k], cfg2[k]) for k in cfg if cfg[k] != cfg2[k]}
-        fail(f'{name}: config does not round-trip through AGENTS.md: {diff}')
+        fail(f'{name}: config does not round-trip through settings.json: {diff}')
     code, log = run('check', '--project', out)
     if code:
         fail(f'{name}: check after generate exited {code}\n{log}')
@@ -267,9 +332,11 @@ def check_fixture(name, fx, out):
 
 def scenarios(base):
     print('[4] scenarios')
+    # Match the renderer's resolved paths in fault injections (e.g. /var -> /private/var).
+    base = base.resolve()
     base.mkdir(parents=True, exist_ok=True)
     fx = FIXTURES['zh-default']
-    cfg_file = base / 'scenario.yaml'
+    cfg_file = base / 'scenario.json'
     cfg_file.write_text(config_text(fx), encoding='utf-8')
 
     def fresh(name):
@@ -282,13 +349,169 @@ def scenarios(base):
         if not cond:
             fail(f'{label}\n{log}')
 
+    p = fresh('legacy')
+    legacy = dict(BASE, **fx)
+    legacy.update({'version': '3.0.1', 'git.commit': 'auto'})
+    body = 'old rules\n'
+    original = (f'<!-- collab:generated 3.0.1 sha={collab.digest(body)} BEGIN -->\n{body}'
+                '<!-- collab:generated END -->\nBetween\n<!-- collab:config BEGIN -->\n```yaml\n'
+                + ''.join(f'{k}: {yaml_value(k, v)}\n' for k, v in legacy.items())
+                + '```\n<!-- collab:config END -->\nProject notes!\n')
+    entry = _write(p / 'AGENTS.md', original)
+    entry_legacy = original
+    before = collab.inventory(p)
+    _write(entry, original.replace('old rules', 'hand edit'))
+    expect('legacy manual edits lost', run('generate', '--project', p)[0] == 2
+           and 'hand edit' in collab.read(entry) and not (p / collab.SETTINGS).exists())
+    _write(entry, original)
+    expect('migration preview wrote files', run('generate', '--project', p, '--dry-run')[0] == 0
+           and collab.inventory(p) == before)
+    saved_write = collab.write
+
+    def fail_entry(path, text):
+        saved_write(path, text)
+        if path.name == 'AGENTS.md':
+            raise OSError('injected')
+
+    with mock.patch.object(collab, 'write', fail_entry):
+        code, log = run('generate', '--project', p)
+        expect('migration rollback failed', code == 1 and 'injected' in log and collab.inventory(p) == before, log)
+    with mock.patch.object(collab, 'settings', return_value=({}, [])):
+        code, log = run('generate', '--project', p)
+        expect('post-write rollback failed', code == 1 and 'migration verification failed' in log
+               and collab.inventory(p) == before, log)
+    (p / collab.SETTINGS).parent.mkdir(parents=True, exist_ok=True)
+    _write(p / collab.SETTINGS, '{}')
+    expect('dual source accepted', run('generate', '--project', p, '--force')[0] == 2
+           and collab.read(entry) == original)
+    (p / collab.SETTINGS).unlink()
+    code, log = run('generate', '--project', p)
+    expect('migration failed', code == 0 and collab.settings(p)[0]['git.commit'] == 'auto'
+           and all(x in collab.read(entry) for x in ('Between', 'Project notes!'))
+           and 'yaml' not in collab.read(entry) and run('check', '--project', p)[0] == 0, log)
+    # Retire a local copy only by explicit choice. No CLI path may silently adopt the new policy.
+    for mode in ('none', 'shared'):
+        p = fresh('retire-' + mode)
+        old_entry = original.replace('vendor:\n', 'vendor: .cursor/skills/\n')
+        if 'vendor: .cursor/skills/' not in old_entry:
+            old_entry = old_entry.replace('```yaml\n', '```yaml\nvendor: .cursor/skills/\n')
+        old_entry = old_entry.replace('pnpm tsc --noEmit', 'pnpm typecheck')
+        entry = _write(p / 'AGENTS.md', old_entry)
+        old_copy = p / '.cursor/skills/collab'
+        old_copy.mkdir(parents=True)
+        _write(old_copy / 'local.txt', 'keep')
+        supplement = p / 'docs/agents/项目补充.md'
+        supplement.parent.mkdir(parents=True)
+        saved = '命令见 AGENTS.md「协作配置」。\n开发自检用 `pnpm typecheck:changed`，如 `pnpm typecheck:changed src`。\n'
+        _write(supplement, saved)
+        before = collab.inventory(p)
+        for argv, rc in [(('generate', '--dry-run'), 2), (('generate', '--force'), 2), (('check',), 1)]:
+            code, log = run(*argv, '--project', p)
+            expect('legacy path decision or hints missing', code == rc and '--migrate-vendor none' in log
+                   and '--migrate-vendor shared' in log and '项目补充.md:1 [legacy-reference]' in log
+                   and log.count('项目补充.md:2 [check-scope]') == 1 and before == collab.inventory(p), log)
+        args = ('generate', '--project', p, '--migrate-vendor', mode)
+        code, log = run(*args, '--dry-run')
+        expect('explicit migration preview changed files', code == 0 and before == collab.inventory(p)
+               and 'inherited from legacy' in log, log)
+        code, log = run(*args)
+        dest = p / '.agents/skills/collab'
+        expect('retired installation touched or wrong copy policy', code == 0 and dest.exists() == (mode == 'shared')
+               and collab.read(old_copy / 'local.txt') == 'keep' and collab.read(supplement) == saved
+               and collab.settings(p)[0]['vendor'] == ('.agents/skills/' if mode == 'shared' else None), log)
+        after = collab.inventory(p)
+        for action in ('check', 'generate'):
+            code, log = run(action, '--project', p)
+            expect('advisory became a blocker or rewrote project notes', code == 0 and after == collab.inventory(p)
+                   and log.count('[check-scope]') == log.count('[legacy-reference]') == 1, log)
+        expect('migration flag overwrote existing policy', run(*args)[0] != 0 and after == collab.inventory(p))
+        _write(supplement, '已删除 AGENTS.md「协作配置」。\n开发自检用 `pnpm typecheck`。\n'
+                           '自检用 `pnpm other:changed`。\n```md\n见 AGENTS.md「协作配置」。\n```\n')
+        code, log = run('check', '--project', p)
+        expect('false note warning', code == 0 and 'advisory:' not in log, log)
+
+    p = fresh('probe-js')
+    manifest = {'packageManager': 'pnpm@9.8.0+sha512.abc', 'dependencies': {'vue': '^3.5.0',
+                'element-plus': '2.4.0', '@example/layout-kit': 'workspace:*'},
+                'devDependencies': {'typescript': '5.4.0', 'vite': '^6', 'vue-tsc': '2.1.0'},
+                'scripts': {'test': 'vitest run', 'test:e2e': 'playwright test', 'typecheck': 'vue-tsc',
+                            'typecheck:changed': 'node check.js', 'deploy': 'echo PRIVATE_VALUE'}}
+    _write(p / 'package.json', json.dumps(manifest))
+    code, log = run('probe', '--project', p)
+    module = json.loads(log)['modules'][0]
+    evidence, suggestions = module['evidence'], module['suggestions']
+    expect('probe failed to separate scripts and suggestions', code == 0 and 'PRIVATE_VALUE' not in log
+           and evidence['scriptTools']['test'] == 'vitest' and 'pnpm run test:e2e' in suggestions['commands']
+           and 'pnpm run deploy' not in suggestions['commands'] and 'Playwright' in suggestions['tests']
+           and all(x in suggestions['stack'] for x in ('Vue 3', 'TypeScript', 'Vite', 'Element Plus',
+                                                       '@example/layout-kit', 'pnpm')), log)
+    code, log = run('draft', '--project', p, '--set', 'project.stack=explicit', '--set', 'check.type=manual')
+    draft = json.loads(log)
+    expect('draft replaced explicit settings or authorized a command', code == 0 and draft['project.stack'] == 'explicit'
+           and draft['check.type'] == 'manual' and not draft['test.unit_cmd'] and 'Vue 3' in draft['modules'][0])
+    _write(p / 'yarn.lock', '')
+    code, log = run('probe', '--project', p)
+    module = json.loads(log)['modules'][0]
+    expect('conflicting managers suggested commands', module['warnings'] and not module['suggestions']['commands'])
+    _write(p / 'package.json', '{"scripts":{"test":"jest"},"dependencies":{"vue":"workspace:*"}}')
+    module = collab.discover(p)[0]
+    expect('invented Vue version or missed lockfile', 'Vue 3' not in module['suggestions']['stack']
+           and module['suggestions']['commands'] == ['yarn run test'])
+    _write(p / 'package.json', '{invalid')
+    expect('malformed manifest warning missing', collab.discover(p)[0]['warnings'])
+    _write(p / 'package.json', json.dumps(manifest))
+    code, log = run('generate', '--project', p, '--config', _write(base / 'explicit.json',
+                    config_text(dict(FIXTURES['en-solo'], **{'project.stack': 'Chosen', 'check.type': 'npm run types'}))))
+    expect('probe silently changed explicit project choices', code == 0 and collab.settings(p)[0]['project.stack'] == 'Chosen'
+           and collab.settings(p)[0]['modules'] == [], log)
+    entry = p / 'AGENTS.md'
+    _write(entry, collab.read(entry) + 'See AGENTS.md Collaboration config.\nSelf-check: `npm run types:affected`\n')
+    code, log = run('check', '--project', p)
+    expect('English inline notes', code == 0 and 'AGENTS.md:' in log and 'Legacy config reference' in log
+           and '[check-scope]' in log, log)
+
+    linked = fresh('probe-links')
+    try:
+        (linked / 'package.json').symlink_to((p / 'package.json').resolve())
+    except OSError:
+        print('  manifest symlink scenario skipped: symlink creation unavailable')
+    else:
+        expect('probe read symlinked manifest', not collab.discover(linked))
+    workspace = fresh('probe-workspace')
+    for module, manager in [('api', 'pnpm'), ('web', 'bun')]:
+        folder = workspace / module
+        folder.mkdir()
+        _write(folder / 'package.json', json.dumps({'scripts': {'test': 'vitest'}, 'packageManager': manager,
+                                                    'dependencies': {'@example/' + module: 'file:LOCAL_PATH'}}))
+    code, log = run('probe', '--project', workspace)
+    modules = json.loads(log)['modules']
+    expect('workspace evidence mixed or leaked local paths', len(modules) == 2 and 'LOCAL_PATH' not in log
+           and modules[0]['suggestions']['commands'] == ['pnpm run test']
+           and modules[1]['suggestions']['commands'] == ['bun run test']
+           and '@example/api' not in modules[1]['suggestions']['stack'], log)
+    p = fresh('mixed')
+    for name in ('package.json', 'pyproject.toml', 'Cargo.toml', 'pom.xml', 'go.mod'):
+        (p / name).mkdir()
+        _write(p / name / name, 'spring-cloud-starter' if name == 'pom.xml' else '')
+    rows = collab.probe(p)
+    expect('stack discovery', len(rows) == 5 and 'Spring Cloud Contract' in str(rows))
+    custom = dict(FIXTURES['en-solo'], roles=['author', 'audit', 'editor'], modules=rows,
+                  role_specs=[f'{r} | {r.title()} | review | {r}/ | summary' for r in ('author', 'audit', 'editor')],
+                  routes=['author | public | audit,editor | author'], **{'test.kind': 'none'})
+    code, log = run('generate', '--project', p, '--config', _write(base / 'mixed.json', config_text(custom)))
+    docs = ''.join(collab.read(f) for f in p.rglob('*.md'))
+    if code == 0:
+        check_decisions('custom roles', 'en', collab.read(p / 'AGENTS.md'), 'ask')
+    expect('custom routing', 'No Developer' not in docs and 'No PM' not in docs and code == 0 and 'Author → Audit → Editor' in docs and 'audit,editor' in docs
+           and 'Spring Cloud Contract' in docs and run('check', '--project', p)[0] == 0, log)
+
     # Disposable inputs for live agent trials. The evaluator keeps the rubric outside the project.
     for name in ('zh-handoff', 'zh-missing', 'en-solo'):
         p = fresh('trial-' + name)
         trial = dict(FIXTURES[name], **{'project.stack': 'Python 3', 'project.summary': 'Price calculator'})
         if name == 'en-solo':
             trial['test.unit_cmd'] = 'python3 -m unittest tests.test_price'
-        cfg = _write(base / (p.name + '.yaml'), config_text(trial))
+        cfg = _write(base / (p.name + '.json'), config_text(trial))
         code, log = run('generate', '--project', p, '--config', cfg)
         expect('trial setup failed for ' + name, code == 0, log)
         (p / 'tests').mkdir()
@@ -327,16 +550,17 @@ def scenarios(base):
     run('generate', '--project', p)
     expect('Project notes were not preserved', '- 项目自己的约定' in agents.read_text(encoding='utf-8'))
 
-    text = agents.read_text(encoding='utf-8')
-    agents.write_text(text.replace('milestones: true', 'milestones: false'), encoding='utf-8')
+    settings = p / collab.SETTINGS
+    text = settings.read_text(encoding='utf-8')
+    settings.write_text(text.replace('"milestones": true', '"milestones": false'), encoding='utf-8')
     code, log = run('generate', '--project', p)
     expect('obsolete milestone docs not reported', code == 0 and 'obsolete' in log and '里程碑.md' in log, log)
     expect('obsolete docs deleted without --prune', (p / 'docs/agents/里程碑.md').exists())
     code, log = run('generate', '--project', p, '--prune')
     expect('--prune did not delete obsolete docs', not (p / 'docs/agents/里程碑.md').exists(), log)
 
-    text = agents.read_text(encoding='utf-8')
-    agents.write_text(text.replace('agents_dir: docs/agents/', 'agents_dir: docs/collab/'), encoding='utf-8')
+    text = settings.read_text(encoding='utf-8')
+    settings.write_text(text.replace('"agents_dir": "docs/agents/"', '"agents_dir": "docs/collab/"'), encoding='utf-8')
     code, log = run('generate', '--project', p)
     expect('move must report pending cleanup', code == 0 and 'obsolete' in log, log)
     code, log = run('check', '--project', p)
@@ -352,9 +576,9 @@ def scenarios(base):
     expect('moving agents_dir did not prune the old directory',
            code == 0 and not (p / 'docs/agents').exists() and (p / 'docs/collab/测试.md').exists(), log)
 
-    text = agents.read_text(encoding='utf-8')
-    agents.write_text(text.replace('shims:\n', 'shims: [CLAUDE.md, GEMINI.md]\n')
-                      .replace('vendor:\n', 'vendor: .agents/skills/\n'), encoding='utf-8')
+    text = settings.read_text(encoding='utf-8')
+    settings.write_text(text.replace('"shims": []', '"shims": ["CLAUDE.md", "GEMINI.md"]')
+                      .replace('"vendor": null', '"vendor": ".agents/skills/"'), encoding='utf-8')
     (p / 'GEMINI.md').write_text('# my gemini rules\n', encoding='utf-8')
     code, log = run('generate', '--project', p)
     expect('CLAUDE.md shim not created', collab.is_shim(p / 'CLAUDE.md'), log)
@@ -365,8 +589,7 @@ def scenarios(base):
            collab.is_collab_skill(vendored) and not (vendored / 'scripts/verify.py').exists(), log)
     code, log = run('check', '--project', p)
     expect('check should only report GEMINI.md', code == 1 and log.count('  - ') == 1 and 'GEMINI.md' in log, log)
-    text = agents.read_text(encoding='utf-8')
-    agents.write_text(text.replace('shims: [CLAUDE.md, GEMINI.md]', 'shims:'), encoding='utf-8')
+    _write(settings, collab.read(settings).replace('["CLAUDE.md", "GEMINI.md"]', '[]'))
     code, log = run('generate', '--project', p, '--prune')
     expect('shim not pruned', not (p / 'CLAUDE.md').exists() and (p / 'GEMINI.md').exists(), log)
 
@@ -378,7 +601,7 @@ def scenarios(base):
     code, log = run('check', '--project', p)
     expect('same-version vendor drift missed', code == 1 and 'different skill contents' in log
            and not collab.vendor_changes(vendored), log)
-    run('generate', '--project', p)
+    # The copy still differs from the source. Exercise a real replacement before testing the no-op case.
     # Simulate an interrupted swap after moving the old tree aside.
     rename = pathlib.Path.rename
 
@@ -391,7 +614,14 @@ def scenarios(base):
         code, log = run('generate', '--project', p)
     expect('failed swap lost vendor', code == 1 and collab.is_collab_skill(vendored)
            and not collab.vendor_changes(vendored), log)
+    code, log = run('generate', '--project', p)
+    expect('retry after interrupted swap failed', code == 0 and collab.inventory(vendored) == collab.package_inventory(ROOT), log)
     manifest = vendored / collab.MANIFEST
+    previous = manifest.stat()
+    with mock.patch.object(collab, 'install_vendor') as copy:
+        code, log = run('generate', '--project', p)
+    expect('unchanged vendor was reinstalled', code == 0 and not copy.called
+           and manifest.stat().st_mtime_ns == previous.st_mtime_ns and manifest.stat().st_ino == previous.st_ino, log)
     manifest.unlink()
     expect('legacy vendor overwritten', run('generate', '--project', p)[0] == 2 and not manifest.exists())
     saved = collab.read(agents)
@@ -416,15 +646,15 @@ def scenarios(base):
 
     p = fresh('s-preserve')
     custom = dict(FIXTURES['zh-edge'], **{'project.coding_rules': 'docs/测试.md', 'project.summary': '测试.md'})
-    run('generate', '--project', p, '--config', _write(base / 'custom.yaml', config_text(custom)))
+    run('generate', '--project', p, '--config', _write(base / 'custom.json', config_text(custom)))
     agents = p / 'AGENTS.md'
     original = collab.read(agents)
-    expect('filename mapping leaked into config', 'project.coding_rules: docs/测试.md' in original)
-    edited = original.replace('<!-- collab:config BEGIN', 'KEEP ME\n<!-- collab:config BEGIN')
+    expect('filename mapping leaked into config', collab.settings(p)[0]['project.coding_rules'] == 'docs/测试.md')
+    edited = original.replace('<!-- collab:state BEGIN', 'KEEP ME\n<!-- collab:state BEGIN')
     collab.write(agents, edited)
     code, log = run('generate', '--project', p)
     expect('interleaved text lost', code == 0 and collab.read(agents) == edited, log)
-    for broken in (original + original, original.replace('collab:config END', 'missing')):
+    for broken in (original + original, original.replace('collab:state END', 'missing')):
         collab.write(agents, broken)
         expect('ambiguous markers accepted', run('generate', '--project', p, '--force')[0] != 0
                and collab.read(agents) == broken and run('check', '--project', p)[0] != 0)
@@ -434,8 +664,8 @@ def scenarios(base):
 
     for preset, mode in [('solo', 'auto'), ('dev-test', 'manual'), ('team', 'manual')]:
         code, log = run('draft', '--preset', preset, '--lang', 'en')
-        expect('commit mode for ' + preset, code == 0 and 'git.commit: ' + mode in log)
-        expect('AI attribution must default off for ' + preset, 'git.ai_attribution: false' in log)
+        expect('commit mode for ' + preset, code == 0 and json.loads(log)['git.commit'] == mode)
+        expect('AI attribution must default off for ' + preset, not json.loads(log)['git.ai_attribution'])
 
     for lang, off, on in [('zh-CN', '不添加 AI 生成说明', '添加当前 AI 工具的署名'),
                           ('en', 'Omit AI generation notices', 'Credit the current AI tool once')]:
@@ -443,9 +673,11 @@ def scenarios(base):
         for mode, enabled in [('auto', False), ('auto', True), ('manual', True), ('auto', False)]:
             settings = dict(FIXTURES['en-solo'], **{'lang.doc': lang, 'git.commit': mode,
                                                     'git.ai_attribution': enabled})
-            config = _write(base / 'credit.yaml', config_text(settings))
+            (p / '.collab').mkdir(exist_ok=True)
+            config = _write(p / collab.SETTINGS, config_text(settings))
+
             code, log = run('generate', '--project', p, '--config', config)
-            rules = collab.read(p / 'AGENTS.md').split('<!-- collab:config BEGIN')[0]
+            rules = collab.read(p / 'AGENTS.md').split('<!-- collab:state BEGIN')[0]
             docs = '\n'.join(collab.read(f) for f in (p / 'docs').rglob('*.md'))
             auto = mode == 'auto'
             expect(f'AI attribution {lang} {mode} {enabled}', code == 0
@@ -455,18 +687,18 @@ def scenarios(base):
                    and ('git log -1 --format=%B' in docs) == auto
                    and run('check', '--project', p)[0] == 0, log)
     p = fresh('s-blank')
-    blank = config_text(FIXTURES['zh-edge']).replace('test.kind: none', 'test.kind:')
-    code, log = run('generate', '--project', p, '--config', _write(base / 'blank.yaml', blank))
+    blank = config_text(FIXTURES['zh-edge']).replace('"test.kind": "none"', '"test.kind": null')
+    code, log = run('generate', '--project', p, '--config', _write(base / 'blank.json', blank))
     expect('legacy blank test.kind activated tests', code == 0 and not (p / 'docs/agents/testing.md').exists()
-           and 'test.kind: none' in collab.read(p / 'AGENTS.md'), log)
+           and collab.settings(p)[0]['test.kind'] == 'none', log)
 
     p = fresh('s-upgrade')
     old = config_text(dict(fx, **{'version': '2.0.0', 'git.commit': 'auto'}))
-    old = old.replace('git.ai_attribution: false\n', '')
-    code, log = run('generate', '--project', p, '--config', _write(base / 'old.yaml', old))
+    old = old.replace('  "git.ai_attribution": false,\n', '')
+    code, log = run('generate', '--project', p, '--config', _write(base / 'old.json', old))
     expect('upgrade changed explicit commit mode', code == 0 and 'upgrading the protocol from 2.0.0' in log
-           and 'git.commit: auto' in collab.read(p / 'AGENTS.md')
-           and 'git.ai_attribution: false' in collab.read(p / 'AGENTS.md'), log)
+           and collab.settings(p)[0]['git.commit'] == 'auto'
+           and not collab.settings(p)[0]['git.ai_attribution'], log)
 
     p = fresh('s-existing')
     (p / 'AGENTS.md').write_text('# Old rules\n\n- keep me\n', encoding='utf-8')
@@ -484,12 +716,12 @@ def scenarios(base):
     code, log = run('generate', '--project', p)
     expect('downgrade was not refused', code == 3, log)
     code, log = run('generate', '--project', p, '--config',
-                    _write(base / 'newer.yaml', config_text(fx).replace(f'version: {collab.VERSION}', 'version: 99.0.0')))
+                    _write(base / 'newer.json', config_text(fx).replace(collab.VERSION, '99.0.0')))
     expect('newer config version was not refused', code == 3, log)
 
     p = fresh('s-other-lang')
     other = dict(FIXTURES['en-docs-only'], **{'lang.doc': 'Japanese', 'lang.comm': 'Japanese'})
-    code, log = run('generate', '--project', p, '--config', _write(base / 'ja.yaml', config_text(other)))
+    code, log = run('generate', '--project', p, '--config', _write(base / 'ja.json', config_text(other)))
     expect('other language did not ask for translation and stamp', code == 0 and 'stamp' in log, log)
     roles = p / 'docs/agents/roles.md'
     roles.write_text(roles.read_text(encoding='utf-8').replace('# Roles', '# 役割'), encoding='utf-8')
@@ -512,15 +744,18 @@ def scenarios(base):
     # Stamping prose must never bless stale settings, even for translated output.
     agents = p / 'AGENTS.md'
     original = collab.read(agents)
-    formatted = original.replace('relay: ask', 'relay:   ask  # unchanged')
-    _write(agents, formatted)
+    settings = p / collab.SETTINGS
+    saved = collab.read(settings)
+    formatted = saved + '  '
+    _write(settings, formatted)
     code, log = run('check', '--project', p)
-    expect('formatting changed config digest', formatted != original and code == 0, log)
-    _write(agents, original.replace('relay: ask', 'relay: auto'))
+    expect('formatting changed config digest', formatted != saved and code == 0, log)
+    _write(settings, saved.replace('"ask"', '"auto"'))
     code, log = run('stamp', '--project', p, 'AGENTS.md')
     expect('stamp failed', code == 0, log)
     code, log = run('check', '--project', p)
     expect('stale translated config passed check', code == 1 and 'config changed' in log, log)
+    _write(settings, saved)
     _write(agents, re.sub(r' config_sha=[0-9a-f]{12}', '', original))
     code, log = run('check', '--project', p)
     expect('legacy config without digest passed check', code == 1 and 'config digest' in log, log)
@@ -530,11 +765,11 @@ def scenarios(base):
     expect('regenerated config digest invalid', code == 0, log)
 
     code, log = run('generate', '--project', fresh('s-invalid'), '--config',
-                    _write(base / 'bad.yaml', config_text(dict(fx, roles=['boss'], **{'test.kind': 'sometimes'}))))
+                    _write(base / 'bad.json', config_text(dict(fx, roles=['boss'], **{'test.kind': 'sometimes'}))))
     expect('invalid config was not rejected with every error', code == 1 and 'boss' in log and 'sometimes' in log, log)
 
     code, log = run('draft', '--preset', 'solo', '--lang', 'en', '--set', 'project.name=x')
-    draft = collab.parse_yaml(log.split('\n', 1)[1])
+    draft = json.loads(log)
     expect('draft is not a parseable solo config', code == 0 and draft.get('roles') == ['develop']
            and draft.get('project.name') == 'x', log)
     refs = '\n'.join('a' * 40 + '\trefs/tags/' + name for name in
@@ -565,6 +800,12 @@ def scenarios(base):
     before = collab.inventory(p)
     code, log = upgrade()
     expect('preview wrote files', code == 0 and collab.inventory(p) == before and 'dry run' in log, log)
+    personal = base / 'personal' / 'collab'
+    collab.install_vendor(personal, other_skill)
+    personal_files = collab.inventory(personal)
+    code, log = upgrade('--target', str(personal), '--apply')
+    expect('project update changed personal copy', code == 0 and collab.inventory(personal) == personal_files, log)
+    _write(agents, original)
     with tempfile.TemporaryDirectory() as links:
         link = pathlib.Path(links) / 'collab'
         try:
@@ -594,7 +835,534 @@ def scenarios(base):
     _write(script, collab.read(script).replace(f"VERSION = '{collab.VERSION}'", "VERSION = '99.0.0'"))
     code, log = upgrade('--apply', '--replace-copy')
     expect('skill downgrade allowed', code == 3 and collab.vendored_version(target) == '99.0.0', log)
+    # Write failures must leave the project exactly as it was, including newly created files and directories.
+    def tree(root):
+        return {q.relative_to(root).as_posix() + ('/' if q.is_dir() else ''):
+                None if q.is_dir() else q.read_bytes() for q in sorted(root.rglob('*'))}
+
+    def unlock(root):
+        for q in [root, *root.rglob('*')]:
+            if hasattr(os, 'chflags') and not q.is_symlink():
+                os.chflags(q, 0)
+            os.chmod(q, 0o755 if q.is_dir() else 0o644)
+
+    legacy_source = fresh('rb-legacy-source')
+    _write(legacy_source / 'AGENTS.md', entry_legacy)
+    code, log = run('generate', '--project', legacy_source)
+    expect('legacy fixture for rollback tests did not migrate', code == 0, log)
+    shutil.rmtree(legacy_source / '.collab')
+    _write(legacy_source / 'AGENTS.md', entry_legacy)
+    # Make the protocol docs differ from the 3.1 render so migration has to rewrite them.
+    for doc in sorted((legacy_source / 'docs/agents').rglob('*.md')):
+        text = collab.read(doc)
+        if collab.doc_state(text) == 'ok':
+            nl = chr(10)
+            cut = text.index(nl) + 1
+            body = text[cut:] + nl + 'Older wording.' + nl
+            _write(doc, text[:cut].replace('sha=' + collab.digest(text[cut:]), 'sha=' + collab.digest(body)) + body)
+    cases = []
+    p = fresh('rb-legacy-readonly')
+    shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+    cases.append(('legacy', p, sorted((p / 'docs/agents').glob('*.md'))[0], ()))
+    p = fresh('rb-legacy-locked')
+    shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+    cases.append(('legacy', p, p / 'AGENTS.md', ()))
+    for kind, p, target, extra in cases:
+        before = tree(p)
+        if target.name == 'AGENTS.md' and hasattr(os, 'chflags') and hasattr(stat, 'UF_IMMUTABLE'):
+            os.chflags(target, stat.UF_IMMUTABLE)
+        else:
+            os.chmod(target, 0o444)
+        code, log = run('generate', '--project', p, *extra)
+        unlock(p)
+        expect('unwritable target changed the project before failing', code != 0 and tree(p) == before, log)
+        code, log = run('generate', '--project', p)
+        expect('retry after a write failure did not succeed', code == 0 and run('check', '--project', p)[0] == 0, log)
+    if not (hasattr(os, 'chflags') and hasattr(stat, 'UF_IMMUTABLE')):
+        print('  immutable flag scenario skipped: chflags unavailable')
+
+    # The permission can also change after the preflight check; rollback must still restore everything.
+    saved_unwritable, saved_write = collab.unwritable, collab.write
+    collab.unwritable = lambda path, project: None
+    try:
+        for label, lock_entry in (('readonly doc', False), ('locked entry', True)):
+            p = fresh('rb-late-' + label.replace(' ', '-'))
+            shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+            before = tree(p)
+            locked = []
+
+            def fail_late(path, text, lock_entry=lock_entry, locked=locked):
+                hit = path.name == 'AGENTS.md' if lock_entry else path.parent.name == 'agents' and not locked
+                if hit and not lock_entry:
+                    locked.append(path)
+                if hit:
+                    if lock_entry and hasattr(os, 'chflags') and hasattr(stat, 'UF_IMMUTABLE'):
+                        os.chflags(path, stat.UF_IMMUTABLE)
+                    else:
+                        os.chmod(path, 0o444)
+                try:
+                    saved_write(path, text)
+                finally:
+                    if hit:
+                        if hasattr(os, 'chflags'):
+                            os.chflags(path, 0)
+                        os.chmod(path, 0o644)
+
+            with mock.patch.object(collab, 'write', fail_late):
+                code, log = run('generate', '--project', p)
+            unlock(p)
+            expect(f'late write failure ({label}) left partial output', code == 1 and tree(p) == before
+                   and not (p / '.collab').exists(), log)
+            code, log = run('generate', '--project', p)
+            expect('retry after a late write failure did not succeed', code == 0, log)
+        p = fresh('rb-late-force')
+        (p / 'docs/agents').mkdir(parents=True)
+        _write(p / 'docs/agents/工作流程.md', 'user file\n')
+        before = tree(p)
+
+        def fail_roles(path, text):
+            if path.name == '工作流程.md':
+                os.chmod(path, 0o444)
+            try:
+                saved_write(path, text)
+            finally:
+                if path.exists():
+                    os.chmod(path, 0o644)
+
+        with mock.patch.object(collab, 'write', fail_roles):
+            code, log = run('generate', '--project', p, '--config', cfg_file, '--force')
+        unlock(p)
+        expect('late write failure during --force install left new files', code == 1 and tree(p) == before, log)
+    finally:
+        collab.unwritable = saved_unwritable
+
+    p = fresh('missing-settings')
+    code, log = run('generate', '--project', p, '--config', cfg_file)
+    (p / collab.SETTINGS).unlink()
+    code, log = run('check', '--project', p)
+    code2, log2 = run('generate', '--project', p)
+    expect('missing 3.1 settings reported as an older installation', code == 1 and code2 == 1
+           and 'older installation' not in log + log2 and 'restore' in log and 'restore' in log2, log + log2)
+
+    for value, valid in (('../x/', False), ('/abs/', False), ('docs/../../x/', False),
+                         ('docs/', True), ('docs/../guides/', True)):
+        p = fresh('doc-root')
+        bad = base / 'doc-root.json'
+        raw = json.loads(config_text(fx))
+        raw['doc.root'] = value
+        bad.write_text(json.dumps(raw), encoding='utf-8')
+        code, log = run('generate', '--project', p, '--config', bad)
+        expect(f'doc.root {value!r} validation', (code == 0) == valid and (valid or 'doc.root' in log), log)
+
+    p = fresh('obsolete-label')
+    run('generate', '--project', p, '--config', cfg_file)
+    settings_path = p / collab.SETTINGS
+    raw = json.loads(collab.read(settings_path))
+    raw['milestones'] = False
+    settings_path.write_text(json.dumps(raw), encoding='utf-8')
+    code, log = run('generate', '--project', p)
+    expect('obsolete label runs into the path', code == 0 and 'obsolete docs/' in log and 'obsoletedocs' not in log, log)
+
+    # Use a real read-only entry even on platforms that also support immutable flags.
+    p = fresh('rb-entry-0444')
+    shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+    entry = p / 'AGENTS.md'
+    before = tree(p)
+    entry.chmod(0o444)
+    try:
+        with mock.patch.object(collab, 'write', wraps=collab.write) as writer:
+            for extra in (('--dry-run',), ()):
+                code, log = run('generate', '--project', p, *extra)
+                expect('read-only migration did not stop at preflight', code == 1 and 'AGENTS.md' in log
+                       and not writer.called and tree(p) == before, log)
+    finally:
+        entry.chmod(0o644)
+    code, log = run('generate', '--project', p)
+    expect('unlocked entry did not migrate cleanly', code == 0 and run('check', '--project', p)[0] == 0
+           and 'Project notes!' in collab.read(entry) and 'collab:config' not in collab.read(entry), log)
+
+    p = fresh('rb-partial-entry')
+    shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+    before = tree(p)
+    partial_hits = []
+
+    def partial_entry(path, text):
+        if path == p / 'AGENTS.md':
+            assert (p / collab.SETTINGS).exists()
+            path.write_bytes(text.encode('utf-8')[:32])
+            partial_hits.append(path.stat().st_size)
+            raise OSError('partial entry write')
+        saved_write(path, text)
+
+    with mock.patch.object(collab, 'write', partial_entry):
+        code, log = run('generate', '--project', p)
+    expect('partial entry injection missed', partial_hits == [32] and code == 1 and 'partial entry write' in log, log)
+    expect('partial entry write left dual sources or damaged files', tree(p) == before, log)
+    code, log = run('generate', '--project', p)
+    expect('retry after partial entry failed', code == 0 and run('check', '--project', p)[0] == 0, log)
+    print(f'  migration: read-only entry, partial entry bytes={partial_hits}, restore and retry checked')
+
+    def change_settings(root, **changes):
+        path = root / collab.SETTINGS
+        cfg = json.loads(collab.read(path))
+        cfg.update(changes)
+        _write(path, json.dumps(cfg))
+
+    def prune_fixture(number):
+        root = fresh(f'prune-{number}')
+        code, log = run('generate', '--project', root, '--config', cfg_file)
+        expect(f'case {number}: fixture failed', code == 0, log)
+        return root, root / 'docs/agents'
+
+    # Cases 1–3: preflight actual filesystem restrictions, including on the parent of an unlink.
+    for number in (1, 2, 3):
+        if number != 2 and not (hasattr(os, 'chflags') and hasattr(stat, 'UF_IMMUTABLE')):
+            print(f'  case {number} skipped: uchg unavailable')
+            continue
+        p, docs = prune_fixture(number)
+        if number == 3:
+            change_settings(p, milestones=False)
+        else:
+            change_settings(p, agents_dir='protocol/')
+        locked = docs / ('工作流程.md' if number == 1 else 'templates/里程碑README模板.md')
+        if number == 2:
+            locked = locked.parent
+            locked.chmod(0o555)
+        else:
+            os.chflags(locked, stat.UF_IMMUTABLE)
+        try:
+            before = tree(p)
+            with mock.patch.object(collab, 'write', wraps=collab.write) as writer:
+                for extra in (('--dry-run',), ()):
+                    code, log = run('generate', '--project', p, '--prune', *extra)
+                    expect(f'case {number}: blocked prune changed output', code == 1 and not writer.called
+                           and str(locked.relative_to(p)) in log and tree(p) == before, log)
+        finally:
+            unlock(p)
+        code, log = run('generate', '--project', p, '--prune')
+        expect(f'case {number}: retry or audit failed', code == 0 and run('check', '--project', p)[0] == 0
+               and not (docs / '里程碑.md').exists() and not (docs / 'templates/里程碑README模板.md').exists(), log)
+        print(f'  case {number}: {locked.relative_to(p)} ({"0555" if number == 2 else "uchg"}), '
+              'preflight, unchanged tree, retry and audit checked')
+
+    # Fail on the last deletion after a directory move and a shim change.
+    p = fresh('rb-prune')
+    seed = base / 'prune.json'
+    seed.write_text(config_text(dict(fx, shims=['CLAUDE.md'])), encoding='utf-8')
+    code, log = run('generate', '--project', p, '--config', seed)
+    expect('prune rollback fixture failed', code == 0, log)
+    change_settings(p, agents_dir='protocol/', shims=['GEMINI.md'])
+    old_doc = p / 'docs/agents/工作流程.md'
+    old_doc.chmod(0o600)
+    old_doc.parent.chmod(0o750)
+    before = tree(p)
+    unlink = pathlib.Path.unlink
+    delete_hits = []
+
+    def refuse_last(path, *args, **kwargs):
+        if path == p / 'CLAUDE.md':
+            delete_hits.append((not old_doc.parent.exists(), (p / 'protocol/工作流程.md').is_file()))
+            raise PermissionError('late prune failure')
+        return unlink(path, *args, **kwargs)
+
+    with mock.patch.object(pathlib.Path, 'unlink', refuse_last):
+        code, log = run('generate', '--project', p, '--prune')
+    expect('prune injection missed after removing old directory', delete_hits == [(True, True)]
+           and code == 1 and 'late prune failure' in log, log)
+    expect('prune failure lost files, permissions or pending cleanup', tree(p) == before
+           and stat.S_IMODE(old_doc.stat().st_mode) == 0o600
+           and stat.S_IMODE(old_doc.parent.stat().st_mode) == 0o750, log)
+    code, log = run('generate', '--project', p, '--prune')
+    expect('prune retry left stale output', code == 0 and not (p / 'docs/agents').exists()
+           and not (p / 'CLAUDE.md').exists() and run('check', '--project', p)[0] == 0, log)
+    print(f'  case 4: late unlink (old directory removed, new doc written)={delete_hits}, restore and retry checked')
+
+    # A second unlink failure during a legacy migration must also undo publication of JSON.
+    p = fresh('rb-legacy-prune')
+    shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+    _write(p / 'AGENTS.md', entry_legacy.replace('milestones: true', 'milestones: false'))
+    before = tree(p)
+    removed = []
+
+    def refuse_second(path, *args, **kwargs):
+        if path.suffix == '.md':
+            if removed:
+                assert not removed[0].exists() and (p / collab.SETTINGS).is_file()
+                assert 'collab:config' not in collab.read(p / 'AGENTS.md')
+                raise OSError('second deletion failed')
+            removed.append(path)
+        return unlink(path, *args, **kwargs)
+
+    with mock.patch.object(pathlib.Path, 'unlink', refuse_second):
+        code, log = run('generate', '--project', p, '--prune')
+    expect('migration prune injection missed', code == 1 and 'second deletion failed' in log, log)
+    expect('prune failure left migrated settings or missing files', tree(p) == before, log)
+    code, log = run('generate', '--project', p, '--prune')
+    expect('migration prune retry failed', code == 0 and run('check', '--project', p)[0] == 0
+           and 'Project notes!' in collab.read(p / 'AGENTS.md'), log)
+    print('  case 4: second deletion after YAML migration, original tree, retry and audit checked')
+
+    def snapshot(root):
+        return tree(root), {q.relative_to(root): q.stat().st_mtime_ns for q in root.rglob('*') if q.is_file()}
+
+    def deletion_list(log):
+        return {line.split(None, 1)[1] for line in log.splitlines() if line.strip().startswith('delete ')}
+
+    # Cases 5, 6 and 8: compare exact parent deletions and preserve every nested file.
+    milestone_docs = {'里程碑.md', 'templates/里程碑README模板.md'}
+    for number in (5, 6):
+        p, docs = prune_fixture(number)
+        parent_docs = {q.relative_to(docs).as_posix() for q in docs.rglob('*.md')}
+        child = docs / 'independent'
+        child.mkdir()
+        code, log = run('generate', '--project', child, '--config', cfg_file)
+        expect(f'case {number}: child fixture failed', code == 0, log)
+        before = snapshot(child)
+        if number == 5:
+            change_settings(p, agents_dir='protocol/')
+            removed = parent_docs
+        else:
+            change_settings(p, milestones=False)
+            removed = milestone_docs
+        initial = snapshot(p)
+        for command in (('check',), ('generate', '--dry-run')):
+            code, log = run(*command, '--project', p)
+            expect(f'case {number}: child reported as obsolete', code == (1 if command[0] == 'check' else 0)
+                   and 'obsolete' in log and 'independent/' not in log, log)
+        for extra in (('--dry-run',), ()):
+            code, log = run('generate', '--project', p, '--prune', *extra)
+            expect(f'case {number}: wrong cleanup scope', code == 0 and 'independent/' not in log
+                   and deletion_list(log) == {'docs/agents/' + name for name in removed}
+                   and (not extra or snapshot(p) == initial) and snapshot(child) == before, log)
+        expect(f'case {number}: parent cleanup or final audit failed',
+               all(not (docs / name).exists() for name in removed)
+               and all(run('check', '--project', root)[0] == 0 for root in (p, child)))
+        print(f'  case {number}: {len(removed)} parent deletions, unchanged child and both audits checked')
+        if number == 6:
+            templates = {name for name in parent_docs if name.startswith('templates/')}
+            expect('case 8: parent templates skipped or over-pruned', len(templates) == 4
+                   and all((docs / name).exists() == (name not in milestone_docs) for name in templates)
+                   and (child / 'docs/agents/templates/里程碑README模板.md').is_file())
+            print('  case 8: obsolete parent template removed, three active and all child templates checked')
+
+    # Case 7: force even direct pending paths to respect each marker in isolation.
+    p, docs = prune_fixture(7)
+    boundaries = []
+    for name, marker in (('repo', '.git/'), ('worktree', '.git'), ('scoped', 'AGENTS.md'), ('local', '.collab/')):
+        child = docs / name
+        child.mkdir()
+        if marker.endswith('/'):
+            (child / marker).mkdir()
+        else:
+            _write(child / marker, 'gitdir: ../metadata\n' if marker == '.git' else '# Independent rules\n')
+        shutil.copyfile(docs / '角色与分工.md', child / '角色与分工.md')
+        _write(child / '工作流程.md', collab.read(docs / '工作流程.md') + 'local translation\n')
+        boundaries.append(child)
+    entry = p / 'AGENTS.md'
+    pending = json.dumps([q.relative_to(p).as_posix() + '/' for q in boundaries])
+    _write(entry, collab.read(entry).replace(collab.CFG_END, f'<!-- collab:pending {pending} -->\n' + collab.CFG_END))
+    protected = [snapshot(q) for q in boundaries]
+    for command in (('check',), ('stamp',), ('generate', '--prune', '--dry-run'), ('generate', '--prune', '--force'),
+                    ('check',)):
+        code, log = run(*command, '--project', p)
+        expect(f'case 7: {command} crossed a boundary', code == 0 and 'obsolete' not in log
+               and [snapshot(q) for q in boundaries] == protected, log)
+    for child in boundaries:
+        before = snapshot(p)
+        code, log = run('stamp', '--project', p, 'AGENTS.md', (child / '工作流程.md').relative_to(p))
+        expect('case 7: explicit stamp crossed a boundary', code == 2 and 'nested project' in log
+               and snapshot(p) == before, log)
+    print('  case 7: .git directory/file, plain AGENTS.md and .collab/ checked for audit, prune and stamp')
+
+    # A broad parent docs root must not claim an independent project or copied examples.
+    p = fresh('prune-nested')
+    seed.write_text(config_text(dict(fx, agents_dir='docs/')), encoding='utf-8')
+    code, log = run('generate', '--project', p, '--config', seed)
+    expect('nested parent fixture failed', code == 0, log)
+    child = p / 'docs/related'
+    child.mkdir()
+    code, log = run('generate', '--project', child, '--config', cfg_file)
+    expect('nested child fixture failed', code == 0 and len(list((child / 'docs/agents').rglob('*.md'))) == 10, log)
+    example = p / 'docs/example.md'
+    shutil.copyfile(p / 'docs/工作流程.md', example)
+    before = tree(child)
+    expect('parent audit claimed foreign docs', run('check', '--project', p)[0] == 0)
+    # Even an old pending directory can now belong to a nested project.
+    entry = p / 'AGENTS.md'
+    pending = '<!-- collab:pending ["docs/related/docs/agents/"] -->\n'
+    _write(entry, collab.read(entry).replace(collab.CFG_END, pending + collab.CFG_END))
+    change_settings(p, milestones=False)
+    initial = tree(p)
+    for extra in (('--dry-run',), ()):
+        code, log = run('generate', '--project', p, '--prune', *extra)
+        deletes = deletion_list(log)
+        expect('prune crossed project boundary or missed parent output', code == 0 and 'related/' not in log
+               and deletes == {'docs/里程碑.md', 'docs/templates/里程碑README模板.md'}
+               and (not extra or tree(p) == initial) and tree(child) == before and example.exists(), log)
+    for root in (p, child):
+        code, log = run('check', '--project', root)
+        expect('audit failed after nested cleanup', code == 0, log)
+
+    if hasattr(signal, 'SIGKILL'):
+        print('[5] interrupted publication (real SIGKILL in isolated subprocesses)')
+
+        def interrupt(root, point):
+            child_run = subprocess.run([sys.executable, '-B', '-c', KILL_WRITER, str(root), point],
+                                       cwd=ROOT / 'scripts', capture_output=True, text=True, timeout=30)
+            evidence = child_run.stdout.splitlines()[-1] if child_run.stdout else ''
+            expect(f'{point}: interruption missed', child_run.returncode == -signal.SIGKILL
+                   and evidence.startswith('hit ' + point + ' '), child_run.stdout + child_run.stderr)
+            print(f'  {evidence}, exit={child_run.returncode}')
+
+        def retry(root, point):
+            code, log = run('generate', '--project', root, '--prune')
+            expect(f'{point}: retry failed', code == 0 and run('check', '--project', root)[0] == 0
+                   and not list(root.rglob('.collab-*.tmp')) and not (root / collab.MIGRATION).exists(), log)
+            stable = snapshot(root)
+            code, log = run('generate', '--project', root, '--prune')
+            expect(f'{point}: retry not idempotent', code == 0 and snapshot(root) == stable, log)
+            print(f'  {point}: retry, audit and identical regeneration checked')
+
+        for point in ('A1', 'A2', 'A4', 'after-entry'):
+            p = fresh('kill-' + point)
+            shutil.copytree(legacy_source, p, dirs_exist_ok=True)
+            entry, config, receipt = p / 'AGENTS.md', p / collab.SETTINGS, p / collab.MIGRATION
+            note = 'Project notes!\r\n独立维护\r\n'.encode()
+            original = entry.read_bytes().replace(b'Project notes!\n', note)
+            entry.write_bytes(original)
+            entry.chmod(0o640)
+            interrupt(p, point)
+            before = snapshot(p)
+            expect(f'{point}: torn or missing entry', entry.read_bytes().endswith(note)
+                   and (entry.read_bytes() == original if point != 'after-entry'
+                        else collab.Agents(collab.read(entry)).gen_state() == 'ok'))
+            expect(f'{point}: unexpected published JSON', receipt.is_file() and
+                   (not config.exists() if point == 'A2' else collab.settings(p)[0]['git.commit'] == 'auto'))
+            code, log = run('check', '--project', p)
+            expect(f'{point}: interrupted migration not reported', code == 1 and 'interrupted migration' in log, log)
+            expect(f'{point}: stamp changed an incomplete migration', run('stamp', '--project', p)[0] == 2
+                   and snapshot(p) == before)
+            code, log = run('generate', '--project', p, '--dry-run')
+            expect(f'{point}: preview modified the project', code == 0 and 'resume' in log and snapshot(p) == before, log)
+            if point == 'A1':
+                # No receipt, a receipt copied to a different project, or edits cannot authorize a merge.
+                other = fresh('kill-other')
+                shutil.copytree(p, other, dirs_exist_ok=True)
+                initial = snapshot(other)
+                expect('other project accepted a copied receipt', run('generate', '--project', other, '--force')[0] == 2
+                       and snapshot(other) == initial)
+                for path, value in ((entry, original + b'user edit'), (config, config.read_bytes() + b' '),
+                                    (receipt, b'{}'), (receipt, b'\xff'), (receipt, None),
+                                    (p / 'docs/agents/工作流程.md', b'edited')):
+                    saved = path.read_bytes()
+                    if value is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(value)
+                    try:
+                        changed = snapshot(p)
+                        for flags in (('--dry-run',), ('--prune', '--force')):
+                            code, log = run('generate', '--project', p, *flags)
+                            expect(f'{point}: unverified recovery changed {path}', code == 2
+                                   and snapshot(p) == changed, log)
+                    finally:
+                        path.write_bytes(saved)
+                print('  A1: foreign, missing or damaged receipt, edited entry, settings and docs protected')
+            if point == 'A2':
+                config.write_bytes(b'{"user": true}\n')
+                changed = snapshot(p)
+                code, log = run('generate', '--project', p, '--force')
+                expect('A2: overwritten independent settings', code == 2 and snapshot(p) == changed, log)
+                config.unlink()
+            if point == 'A4':
+                entry.chmod(0o444)
+                try:
+                    code, log = run('generate', '--project', p, '--force')
+                    expect('A4: read-only recovery bypassed', code == 1 and 'not writable' in log
+                           and snapshot(p) == before, log)
+                finally:
+                    entry.chmod(0o640)
+                print('  A4: read-only entry blocked recovery until unlocked')
+            retry(p, point)
+            expect(f'{point}: migration lost notes, mode or settings', entry.read_bytes().endswith(note)
+                   and stat.S_IMODE(entry.stat().st_mode) == 0o640 and b'collab:config' not in entry.read_bytes()
+                   and collab.settings(p)[0]['git.commit'] == 'auto')
+
+        for number in (1, 5):
+            point = f'B{number}'
+            p, docs = prune_fixture(point)
+            sub = docs / 'independent'
+            sub.mkdir()
+            run('generate', '--project', sub, '--config', cfg_file)
+            protected = snapshot(sub)
+            change_settings(p, agents_dir='protocol/')
+            interrupt(p, point)
+            remaining = sorted([*docs.glob('*.md'), *(docs / 'templates').glob('*.md')])
+            before = snapshot(p)
+            code, log = run('check', '--project', p)
+            expect(f'{point}: audit missed leftovers', code == 1 and len(remaining) == 10 - number
+                   and log.count('(obsolete)') == len(remaining) and 'independent/' not in log, log)
+            code, log = run('generate', '--project', p, '--prune', '--dry-run')
+            expect(f'{point}: preview differs from leftovers', code == 0 and snapshot(p) == before
+                   and deletion_list(log) == {str(q.relative_to(p).as_posix()) for q in remaining}, log)
+            code, log = run('generate', '--project', p)
+            expect(f'{point}: generation forgot pending files', code == 0 and run('check', '--project', p)[0] == 1, log)
+            if number == 1:
+                edited = remaining[-1]
+                saved = edited.read_bytes()
+                edited.write_bytes(saved + b'local edit')
+                code, log = run('generate', '--project', p, '--prune')
+                expect('prune lost post-interruption edit', code == 0 and edited.read_bytes() == saved + b'local edit'
+                       and run('check', '--project', p)[0] == 1, log)
+                edited.write_bytes(saved)
+            retry(p, point)
+            expect(f'{point}: wrong final scope', snapshot(sub) == protected and not any(q.exists() for q in remaining)
+                   and 'collab:pending' not in collab.read(p / 'AGENTS.md'))
+            print(f'  {point}: {len(remaining)} obsolete paths reported, child unchanged')
+    else:
+        print('  SIGKILL unavailable: interruption scenarios skipped')
     print('  done')
+
+
+# Interrupt only this disposable CLI subprocess. Instrument staging and real publication boundaries.
+KILL_WRITER = r"""
+from pathlib import Path
+import os, signal, sys
+import collab as c
+
+root, point = Path(sys.argv[1]), sys.argv[2]
+stage, replace, unlink = c.stage_bytes, os.replace, Path.unlink
+count = 0
+
+def kill(detail):
+    print('hit', point, detail, flush=True)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+def partial(stream, data):
+    if ((point == 'A2' and b'"project.name"' in data and data.startswith(b'{')) or
+            (point == 'A4' and data.startswith(b'<!-- collab:generated'))):
+        stage(stream, data[:len(data)//2])
+        kill(f'staged {stream.tell()}/{len(data)} bytes')
+    stage(stream, data)
+
+def published(src, dst):
+    replace(src, dst)
+    if point == 'A1' and dst == root / c.SETTINGS:
+        kill('published settings')
+    if point == 'after-entry' and dst == root / 'AGENTS.md':
+        kill('published entry')
+
+def deleted(path, *args, **kwargs):
+    global count
+    unlink(path, *args, **kwargs)
+    if path.suffix == '.md' and root / 'docs/agents' in path.parents:
+        count += 1
+        if point == 'B' + str(count):
+            kill('unlinked ' + str(count))
+
+c.stage_bytes, os.replace, Path.unlink = partial, published, deleted
+sys.exit(c.main(['generate', '--project', str(root), '--prune']))
+"""
 
 
 def _write(p, text):

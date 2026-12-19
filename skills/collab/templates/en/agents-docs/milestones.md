@@ -25,7 +25,7 @@ milestones/<nn-topic>/
 <!-- @end -->
 <!-- @if role.design -->
 ├── design-spec.md    This milestone's visual changes (optional)      ← Designer
-├── design/           Mockups and design details                      ← Designer
+├── design/           Optional mockups and design details                      ← Designer
 <!-- @end -->
 <!-- @if role.develop -->
 ├── tasks.md          Task breakdown: goal, scope, deps, order; no code ← Developer
